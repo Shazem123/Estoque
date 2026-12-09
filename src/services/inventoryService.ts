@@ -1,29 +1,22 @@
 import { criarCatalogoInicial } from '../data/seedProducts';
 import {
+  CATEGORIAS_PADRAO,
   CategoriaProduto,
   ESTOQUE_MINIMO_PADRAO,
   Produto,
   ProdutoInput,
   TemaApp,
-  TODAS_CATEGORIAS,
 } from '../types/inventory';
 
 /**
  * CAMADA DE SERVIÇO LOCAL ("BACKEND LOCAL" DO MVP)
  *
- * POR QUE SEPARAR ESTA CAMADA?
- * Em vez de chamar `localStorage` diretamente dentro dos botões do React,
- * concentramos todas as regras de negócio e gravação de dados aqui.
- *
- * Benefícios:
- * 1. Segurança de regras: a proibição de estoque negativo é garantida aqui,
- *    independentemente de qual componente visual chame a função.
- * 2. Evolução fácil (Passo 3 do projeto): quando você quiser portar o app
- *    para um banco de dados online, basta substituir o conteúdo destas funções
- *    por chamadas `fetch('/api/produtos')` sem precisar refazer a interface.
+ * Concentra as regras de negócio e gravação de produtos, categorias e tema
+ * no armazenamento local do navegador / Electron.
  */
 
 const CHAVE_PRODUTOS = 'wepink_estoque_produtos_v1';
+const CHAVE_CATEGORIAS = 'wepink_estoque_categorias_v1';
 const CHAVE_TEMA = 'wepink_estoque_tema_v1';
 
 function gerarIdUnico(): string {
@@ -43,14 +36,36 @@ function sanitizarPreco(centavos: number | null): number | null {
   return Math.max(0, Math.round(centavos));
 }
 
+function normalizarNomeCategoria(valor: string): string {
+  return valor.trim().replace(/\s+/g, ' ');
+}
+
 function validarCategoria(categoria: unknown): CategoriaProduto {
-  if (
-    typeof categoria === 'string' &&
-    TODAS_CATEGORIAS.includes(categoria as CategoriaProduto)
-  ) {
-    return categoria as CategoriaProduto;
+  if (typeof categoria === 'string') {
+    const limpa = normalizarNomeCategoria(categoria);
+    if (limpa.length > 0 && limpa.toLowerCase() !== 'todas') {
+      return limpa;
+    }
   }
-  return CategoriaProduto.Perfumaria;
+  return CATEGORIAS_PADRAO[0];
+}
+
+function deduplicarCategorias(lista: string[]): CategoriaProduto[] {
+  const vistos = new Set<string>();
+  const resultado: CategoriaProduto[] = [];
+
+  for (const item of lista) {
+    if (typeof item !== 'string') continue;
+    const limpo = normalizarNomeCategoria(item);
+    if (limpo.length < 2 || limpo.toLowerCase() === 'todas') continue;
+    const chave = limpo.toLowerCase();
+    if (!vistos.has(chave)) {
+      vistos.add(chave);
+      resultado.push(limpo);
+    }
+  }
+
+  return resultado;
 }
 
 export function carregarProdutos(): Produto[] {
@@ -103,6 +118,194 @@ export function salvarProdutos(produtos: Produto[]): void {
   } catch {
     // Em ambientes com armazenamento restrito, mantém o estado em memória sem quebrar a UI
   }
+}
+
+export function carregarCategorias(produtosAtuais: Produto[] = []): CategoriaProduto[] {
+  const categoriasDosProdutos = produtosAtuais.map((p) => p.categoria);
+
+  try {
+    const bruto = localStorage.getItem(CHAVE_CATEGORIAS);
+    if (bruto === null) {
+      const iniciais = deduplicarCategorias([
+        ...CATEGORIAS_PADRAO,
+        ...categoriasDosProdutos,
+      ]);
+      salvarCategorias(iniciais);
+      return iniciais;
+    }
+
+    const parsed: unknown = JSON.parse(bruto);
+    if (!Array.isArray(parsed)) {
+      const iniciais = deduplicarCategorias([
+        ...CATEGORIAS_PADRAO,
+        ...categoriasDosProdutos,
+      ]);
+      salvarCategorias(iniciais);
+      return iniciais;
+    }
+
+    const combinadas = deduplicarCategorias([
+      ...parsed.filter((item): item is string => typeof item === 'string'),
+      ...categoriasDosProdutos,
+    ]);
+
+    if (combinadas.length === 0) {
+      const padrao = [...CATEGORIAS_PADRAO];
+      salvarCategorias(padrao);
+      return padrao;
+    }
+
+    return combinadas;
+  } catch {
+    const padrao = deduplicarCategorias([
+      ...CATEGORIAS_PADRAO,
+      ...categoriasDosProdutos,
+    ]);
+    salvarCategorias(padrao);
+    return padrao;
+  }
+}
+
+export function salvarCategorias(categorias: CategoriaProduto[]): void {
+  try {
+    localStorage.setItem(CHAVE_CATEGORIAS, JSON.stringify(categorias));
+  } catch {
+    // ignora falha de armazenamento
+  }
+}
+
+export type ResultadoCategoria =
+  | { ok: true; categorias: CategoriaProduto[]; nomeFinal: string }
+  | { ok: false; erro: string };
+
+export function adicionarCategoria(
+  categoriasAtuais: CategoriaProduto[],
+  nomeBruto: string
+): ResultadoCategoria {
+  const nome = normalizarNomeCategoria(nomeBruto);
+
+  if (nome.length < 2) {
+    return {
+      ok: false,
+      erro: 'Informe um nome de categoria com pelo menos 2 caracteres.',
+    };
+  }
+
+  if (nome.toLowerCase() === 'todas') {
+    return {
+      ok: false,
+      erro: '"Todas" é reservado para o filtro geral. Escolha outro nome.',
+    };
+  }
+
+  const jaExiste = categoriasAtuais.some(
+    (cat) => cat.toLowerCase() === nome.toLowerCase()
+  );
+  if (jaExiste) {
+    return {
+      ok: false,
+      erro: `A categoria "${nome}" já está cadastrada.`,
+    };
+  }
+
+  const proximas = [...categoriasAtuais, nome];
+  salvarCategorias(proximas);
+  return { ok: true, categorias: proximas, nomeFinal: nome };
+}
+
+export type ResultadoRenomearCategoria =
+  | {
+      ok: true;
+      categorias: CategoriaProduto[];
+      produtos: Produto[];
+      nomeFinal: string;
+    }
+  | { ok: false; erro: string };
+
+export function renomearCategoria(
+  categoriasAtuais: CategoriaProduto[],
+  produtosAtuais: Produto[],
+  nomeAntigo: string,
+  nomeNovoBruto: string
+): ResultadoRenomearCategoria {
+  const nomeNovo = normalizarNomeCategoria(nomeNovoBruto);
+
+  if (nomeNovo.length < 2) {
+    return {
+      ok: false,
+      erro: 'O nome da categoria precisa ter pelo menos 2 caracteres.',
+    };
+  }
+
+  if (nomeNovo.toLowerCase() === 'todas') {
+    return {
+      ok: false,
+      erro: '"Todas" é reservado para o filtro geral. Escolha outro nome.',
+    };
+  }
+
+  const colideComOutra = categoriasAtuais.some(
+    (cat) =>
+      cat !== nomeAntigo && cat.toLowerCase() === nomeNovo.toLowerCase()
+  );
+  if (colideComOutra) {
+    return {
+      ok: false,
+      erro: `Já existe outra categoria chamada "${nomeNovo}".`,
+    };
+  }
+
+  const proximasCategorias = categoriasAtuais.map((cat) =>
+    cat === nomeAntigo ? nomeNovo : cat
+  );
+
+  const agora = new Date().toISOString();
+  const proximosProdutos = produtosAtuais.map((produto) =>
+    produto.categoria === nomeAntigo
+      ? { ...produto, categoria: nomeNovo, atualizadoEm: agora }
+      : produto
+  );
+
+  salvarCategorias(proximasCategorias);
+  salvarProdutos(proximosProdutos);
+
+  return {
+    ok: true,
+    categorias: proximasCategorias,
+    produtos: proximosProdutos,
+    nomeFinal: nomeNovo,
+  };
+}
+
+export type ResultadoRemoverCategoria =
+  | { ok: true; categorias: CategoriaProduto[] }
+  | { ok: false; erro: string };
+
+export function removerCategoria(
+  categoriasAtuais: CategoriaProduto[],
+  produtosAtuais: Produto[],
+  nome: string
+): ResultadoRemoverCategoria {
+  if (categoriasAtuais.length <= 1) {
+    return {
+      ok: false,
+      erro: 'Mantenha pelo menos uma categoria cadastrada.',
+    };
+  }
+
+  const vinculados = produtosAtuais.filter((p) => p.categoria === nome).length;
+  if (vinculados > 0) {
+    return {
+      ok: false,
+      erro: `Não é possível excluir "${nome}" porque há ${vinculados} ${
+        vinculados === 1 ? 'produto vinculado' : 'produtos vinculados'
+      }.`,
+    };
+  }
+
+  const proximas = categoriasAtuais.filter((cat) => cat !== nome);
+  salvarCategorias(proximas);
+  return { ok: true, categorias: proximas };
 }
 
 export function criarProduto(listaAtual: Produto[], input: ProdutoInput): Produto[] {
@@ -172,12 +375,6 @@ export function removerProduto(listaAtual: Produto[], id: string): Produto[] {
   const proximaLista = listaAtual.filter((produto) => produto.id !== id);
   salvarProdutos(proximaLista);
   return proximaLista;
-}
-
-export function restaurarCatalogoInicial(): Produto[] {
-  const iniciais = criarCatalogoInicial();
-  salvarProdutos(iniciais);
-  return iniciais;
 }
 
 export function carregarTema(): TemaApp {

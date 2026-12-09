@@ -4,22 +4,15 @@
  * a "falar a mesma língua", evitando erros de digitação e campos inválidos.
  */
 
-export enum CategoriaProduto {
-  Perfumaria = 'Perfumaria',
-  BodySplash = 'Body Splash',
-  Skincare = 'Skincare',
-  Maquiagem = 'Maquiagem',
-  Cabelos = 'Cabelos',
-  BanhoECorpo = 'Banho & Corpo',
-}
+export type CategoriaProduto = string;
 
-export const TODAS_CATEGORIAS: CategoriaProduto[] = [
-  CategoriaProduto.Perfumaria,
-  CategoriaProduto.BodySplash,
-  CategoriaProduto.Skincare,
-  CategoriaProduto.Maquiagem,
-  CategoriaProduto.Cabelos,
-  CategoriaProduto.BanhoECorpo,
+export const CATEGORIAS_PADRAO: CategoriaProduto[] = [
+  'Perfumaria',
+  'Body Splash',
+  'Skincare',
+  'Maquiagem',
+  'Cabelos',
+  'Banho & Corpo',
 ];
 
 export const ESTOQUE_MINIMO_PADRAO = 3;
@@ -49,5 +42,7 @@ export interface ProdutoInput {
 }
 
 export type FiltroDisponibilidade = 'todos' | 'disponiveis' | 'baixo' | 'falta';
+
+export type AbaApp = 'estoque' | 'categorias';
 
 export type TemaApp = 'light' | 'dark';

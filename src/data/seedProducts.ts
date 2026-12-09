@@ -1,4 +1,4 @@
-import { CategoriaProduto, Produto } from '../types/inventory';
+import { Produto } from '../types/inventory';
 
 /**
  * Catálogo inicial de exemplo com linhas conhecidas da Wepink.
@@ -13,7 +13,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-001',
       nome: 'Desodorante Colônia Viki Dark 100ml',
-      categoria: CategoriaProduto.Perfumaria,
+      categoria: 'Perfumaria',
       quantidade: 14,
       estoqueMinimo: 5,
       precoCentavos: 14990,
@@ -22,7 +22,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-002',
       nome: 'Desodorante Colônia King Blue Spicy 100ml',
-      categoria: CategoriaProduto.Perfumaria,
+      categoria: 'Perfumaria',
       quantidade: 2,
       estoqueMinimo: 4,
       precoCentavos: 15990,
@@ -31,7 +31,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-003',
       nome: 'Body Splash Bomb One Impact 200ml',
-      categoria: CategoriaProduto.BodySplash,
+      categoria: 'Body Splash',
       quantidade: 22,
       estoqueMinimo: 6,
       precoCentavos: 6990,
@@ -40,7 +40,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-004',
       nome: 'Body Splash Heaven V 200ml',
-      categoria: CategoriaProduto.BodySplash,
+      categoria: 'Body Splash',
       quantidade: 0,
       estoqueMinimo: 5,
       precoCentavos: 6990,
@@ -49,7 +49,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-005',
       nome: 'Sérum Facial Vitamina C 30ml',
-      categoria: CategoriaProduto.Skincare,
+      categoria: 'Skincare',
       quantidade: 9,
       estoqueMinimo: 3,
       precoCentavos: 8990,
@@ -58,7 +58,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-006',
       nome: 'Espuma de Limpeza Facial 150ml',
-      categoria: CategoriaProduto.Skincare,
+      categoria: 'Skincare',
       quantidade: 0,
       estoqueMinimo: 3,
       precoCentavos: null,
@@ -67,7 +67,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-007',
       nome: 'Base Líquida Alta Cobertura',
-      categoria: CategoriaProduto.Maquiagem,
+      categoria: 'Maquiagem',
       quantidade: 3,
       estoqueMinimo: 3,
       precoCentavos: 7990,
@@ -76,7 +76,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-008',
       nome: 'Gloss Labial Hidratante Pink',
-      categoria: CategoriaProduto.Maquiagem,
+      categoria: 'Maquiagem',
       quantidade: 18,
       estoqueMinimo: 5,
       precoCentavos: 4490,
@@ -85,7 +85,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-009',
       nome: 'Shampoo Hidratante Reconstrutor 300ml',
-      categoria: CategoriaProduto.Cabelos,
+      categoria: 'Cabelos',
       quantidade: 7,
       estoqueMinimo: 3,
       precoCentavos: 5490,
@@ -94,7 +94,7 @@ export function criarCatalogoInicial(): Produto[] {
     {
       id: 'wp-010',
       nome: 'Body Cream Hidratante Desodorante 200g',
-      categoria: CategoriaProduto.BanhoECorpo,
+      categoria: 'Banho & Corpo',
       quantidade: 11,
       estoqueMinimo: 4,
       precoCentavos: 5990,

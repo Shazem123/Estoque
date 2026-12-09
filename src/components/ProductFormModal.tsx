@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import {
+  CATEGORIAS_PADRAO,
   CategoriaProduto,
   ESTOQUE_MINIMO_PADRAO,
   Produto,
   ProdutoInput,
-  TODAS_CATEGORIAS,
 } from '../types/inventory';
 import {
   centavosParaInput,
@@ -15,6 +15,7 @@ import {
 interface ProductFormModalProps {
   aberto: boolean;
   produtoEmEdicao: Produto | null;
+  categorias: CategoriaProduto[];
   onFechar: () => void;
   onSalvar: (dados: ProdutoInput) => void;
 }
@@ -22,13 +23,13 @@ interface ProductFormModalProps {
 export function ProductFormModal({
   aberto,
   produtoEmEdicao,
+  categorias,
   onFechar,
   onSalvar,
 }: ProductFormModalProps) {
+  const categoriaPadrao = categorias[0] ?? CATEGORIAS_PADRAO[0];
   const [nome, setNome] = useState('');
-  const [categoria, setCategoria] = useState<CategoriaProduto>(
-    CategoriaProduto.Perfumaria
-  );
+  const [categoria, setCategoria] = useState<CategoriaProduto>(categoriaPadrao);
   const [quantidadeTexto, setQuantidadeTexto] = useState('0');
   const [estoqueMinimoTexto, setEstoqueMinimoTexto] = useState(
     String(ESTOQUE_MINIMO_PADRAO)
@@ -47,13 +48,13 @@ export function ProductFormModal({
       setPrecoTexto(centavosParaInput(produtoEmEdicao.precoCentavos));
     } else {
       setNome('');
-      setCategoria(CategoriaProduto.Perfumaria);
+      setCategoria(categoriaPadrao);
       setQuantidadeTexto('1');
       setEstoqueMinimoTexto(String(ESTOQUE_MINIMO_PADRAO));
       setPrecoTexto('');
     }
     setErro(null);
-  }, [aberto, produtoEmEdicao]);
+  }, [aberto, produtoEmEdicao, categoriaPadrao]);
 
   useEffect(() => {
     if (!aberto) return;
@@ -203,10 +204,13 @@ export function ProductFormModal({
             <select
               id="produto-categoria"
               value={categoria}
-              onChange={(e) => setCategoria(e.target.value as CategoriaProduto)}
+              onChange={(e) => setCategoria(e.target.value)}
               className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-[#F43F8E]"
             >
-              {TODAS_CATEGORIAS.map((cat) => (
+              {(categorias.includes(categoria)
+                ? categorias
+                : [...categorias, categoria]
+              ).map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>

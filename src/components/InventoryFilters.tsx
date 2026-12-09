@@ -1,9 +1,10 @@
 import { Search, X } from 'lucide-react';
-import { CategoriaProduto, TODAS_CATEGORIAS } from '../types/inventory';
+import { CategoriaProduto } from '../types/inventory';
 
 interface InventoryFiltersProps {
   termoBusca: string;
   onChangeTermoBusca: (termo: string) => void;
+  categorias: CategoriaProduto[];
   categoriaSelecionada: CategoriaProduto | 'Todas';
   onChangeCategoria: (categoria: CategoriaProduto | 'Todas') => void;
   contagemPorCategoria: Record<string, number>;
@@ -13,6 +14,7 @@ interface InventoryFiltersProps {
 export function InventoryFilters({
   termoBusca,
   onChangeTermoBusca,
+  categorias,
   categoriaSelecionada,
   onChangeCategoria,
   contagemPorCategoria,
@@ -66,7 +68,7 @@ export function InventoryFilters({
           Todas ({totalGeral})
         </button>
 
-        {TODAS_CATEGORIAS.map((categoria) => {
+        {categorias.map((categoria) => {
           const ativa = categoriaSelecionada === categoria;
           const qtd = contagemPorCategoria[categoria] ?? 0;
 

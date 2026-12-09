@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Moon, RotateCcw, Sun } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
+import { CategoriesPanel } from './components/CategoriesPanel';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { Header } from './components/Header';
 import { InventoryFilters } from './components/InventoryFilters';
@@ -7,16 +8,20 @@ import { InventoryTable } from './components/InventoryTable';
 import { KpiStrip } from './components/KpiStrip';
 import { ProductFormModal } from './components/ProductFormModal';
 import {
+  adicionarCategoria,
   ajustarQuantidadeProduto,
   atualizarProduto,
+  carregarCategorias,
   carregarProdutos,
   carregarTema,
   criarProduto,
+  removerCategoria,
   removerProduto,
-  restaurarCatalogoInicial,
+  renomearCategoria,
   salvarTema,
 } from './services/inventoryService';
 import {
+  AbaApp,
   CategoriaProduto,
   FiltroDisponibilidade,
   Produto,
@@ -28,16 +33,20 @@ import {
  * Componente principal do Gerenciador de Estoque Wepink.
  *
  * COMO FUNCIONA O FLUXO DE DADOS AQUI:
- * 1. Ao abrir, carregamos os produtos e o tema salvos no navegador (`inventoryService`).
- * 2. Toda alteração (+ / -, cadastrar, editar, excluir) passa primeiro pelas funções
- *    do `inventoryService`, que validam as regras do MVP e gravam no localStorage.
- * 3. O estado do React recebe a lista atualizada e recalcula os KPIs e filtros
- *    automaticamente via `useMemo` (sem duplicar números manualmente).
+ * 1. Ao abrir, carregamos os produtos, categorias e tema salvos localmente (`inventoryService`).
+ * 2. Toda alteração (+ / -, cadastrar, editar, excluir, gerenciar categorias) passa
+ *    pelas funções do `inventoryService`, que validam as regras e gravam no localStorage.
+ * 3. O estado do React recebe as listas atualizadas e recalcula KPIs e filtros
+ *    automaticamente via `useMemo`.
  */
 export default function App() {
   const [produtos, setProdutos] = useState<Produto[]>(() => carregarProdutos());
+  const [categorias, setCategorias] = useState<CategoriaProduto[]>(() =>
+    carregarCategorias(produtos)
+  );
   const [tema, setTema] = useState<TemaApp>(() => carregarTema());
 
+  const [abaAtiva, setAbaAtiva] = useState<AbaApp>('estoque');
   const [termoBusca, setTermoBusca] = useState('');
   const [categoriaSelecionada, setCategoriaSelecionada] = useState<
     CategoriaProduto | 'Todas'
@@ -73,6 +82,7 @@ export default function App() {
     let unidadesTotais = 0;
     let produtosEmFalta = 0;
     const contagemPorCategoria: Record<string, number> = {};
+    const unidadesPorCategoria: Record<string, number> = {};
 
     for (const item of produtos) {
       unidadesTotais += item.quantidade;
@@ -81,6 +91,8 @@ export default function App() {
       }
       contagemPorCategoria[item.categoria] =
         (contagemPorCategoria[item.categoria] ?? 0) + 1;
+      unidadesPorCategoria[item.categoria] =
+        (unidadesPorCategoria[item.categoria] ?? 0) + item.quantidade;
     }
 
     return {
@@ -88,6 +100,7 @@ export default function App() {
       unidadesTotais,
       produtosEmFalta,
       contagemPorCategoria,
+      unidadesPorCategoria,
     };
   }, [produtos]);
 
@@ -170,13 +183,55 @@ export default function App() {
     setAvisoTemporario(`"${nomeRemovido}" removido do estoque.`);
   };
 
-  const aoRestaurarExemplos = () => {
-    const iniciais = restaurarCatalogoInicial();
-    setProdutos(iniciais);
+  const aoAdicionarCategoria = (nome: string): string | null => {
+    const resultado = adicionarCategoria(categorias, nome);
+    if (!resultado.ok) return resultado.erro;
+
+    setCategorias(resultado.categorias);
+    setAvisoTemporario(`Categoria "${resultado.nomeFinal}" adicionada.`);
+    return null;
+  };
+
+  const aoRenomearCategoria = (
+    nomeAntigo: string,
+    nomeNovo: string
+  ): string | null => {
+    const resultado = renomearCategoria(
+      categorias,
+      produtos,
+      nomeAntigo,
+      nomeNovo
+    );
+    if (!resultado.ok) return resultado.erro;
+
+    setCategorias(resultado.categorias);
+    setProdutos(resultado.produtos);
+    if (categoriaSelecionada === nomeAntigo) {
+      setCategoriaSelecionada(resultado.nomeFinal);
+    }
+    setAvisoTemporario(
+      `Categoria "${nomeAntigo}" renomeada para "${resultado.nomeFinal}".`
+    );
+    return null;
+  };
+
+  const aoRemoverCategoria = (nome: string): string | null => {
+    const resultado = removerCategoria(categorias, produtos, nome);
+    if (!resultado.ok) return resultado.erro;
+
+    setCategorias(resultado.categorias);
+    if (categoriaSelecionada === nome) {
+      setCategoriaSelecionada('Todas');
+    }
+    setAvisoTemporario(`Categoria "${nome}" removida.`);
+    return null;
+  };
+
+  const aoVerProdutosCategoria = (categoria: CategoriaProduto) => {
     setTermoBusca('');
-    setCategoriaSelecionada('Todas');
     setFiltroDisponibilidade('todos');
-    setAvisoTemporario('Catálogo inicial Wepink restaurado.');
+    setCategoriaSelecionada(categoria);
+    setAbaAtiva('estoque');
   };
 
   const limparFiltros = () => {
@@ -188,6 +243,8 @@ export default function App() {
   return (
     <div id="topo" className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       <Header
+        abaAtiva={abaAtiva}
+        onChangeAba={setAbaAtiva}
         filtroDisponibilidade={filtroDisponibilidade}
         onChangeFiltroDisponibilidade={setFiltroDisponibilidade}
         onAbrirNovoProduto={abrirModalNovo}
@@ -198,10 +255,14 @@ export default function App() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-900 sm:text-3xl dark:text-zinc-50">
-              Controle de Estoque
+              {abaAtiva === 'estoque'
+                ? 'Controle de Estoque'
+                : 'Categorias de Produtos'}
             </h1>
             <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-              Acompanhe quantidades, identifique itens em falta e atualize preços em Real (R$).
+              {abaAtiva === 'estoque'
+                ? 'Acompanhe quantidades, identifique itens em falta e atualize preços em Real (R$).'
+                : 'Adicione novas categorias ou renomeie as existentes. Os produtos vinculados são atualizados automaticamente.'}
             </p>
           </div>
 
@@ -228,81 +289,87 @@ export default function App() {
                 </>
               )}
             </button>
-
-            <button
-              type="button"
-              onClick={aoRestaurarExemplos}
-              title="Voltar o catálogo para os 10 produtos iniciais da Wepink"
-              className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 whitespace-nowrap shrink-0 cursor-pointer dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Restaurar exemplos</span>
-            </button>
           </div>
         </div>
 
-        {/* Painel de KPIs */}
-        <KpiStrip
-          totalProdutos={kpis.totalProdutos}
-          unidadesTotais={kpis.unidadesTotais}
-          produtosEmFalta={kpis.produtosEmFalta}
-          filtroAtual={filtroDisponibilidade}
-          onSelecionarFiltro={setFiltroDisponibilidade}
-        />
+        {abaAtiva === 'estoque' ? (
+          <>
+            {/* Painel de KPIs */}
+            <KpiStrip
+              totalProdutos={kpis.totalProdutos}
+              unidadesTotais={kpis.unidadesTotais}
+              produtosEmFalta={kpis.produtosEmFalta}
+              filtroAtual={filtroDisponibilidade}
+              onSelecionarFiltro={setFiltroDisponibilidade}
+            />
 
-        {/* Quadro de produtos: busca, filtro por categoria e tabela */}
-        <section aria-label="Lista de produtos" className="space-y-4">
-          <InventoryFilters
-            termoBusca={termoBusca}
-            onChangeTermoBusca={setTermoBusca}
-            categoriaSelecionada={categoriaSelecionada}
-            onChangeCategoria={setCategoriaSelecionada}
+            {/* Quadro de produtos: busca, filtro por categoria e tabela */}
+            <section aria-label="Lista de produtos" className="space-y-4">
+              <InventoryFilters
+                termoBusca={termoBusca}
+                onChangeTermoBusca={setTermoBusca}
+                categorias={categorias}
+                categoriaSelecionada={categoriaSelecionada}
+                onChangeCategoria={setCategoriaSelecionada}
+                contagemPorCategoria={kpis.contagemPorCategoria}
+                totalGeral={kpis.totalProdutos}
+              />
+
+              <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                <span>
+                  Exibindo{' '}
+                  <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
+                    {produtosFiltrados.length}
+                  </strong>{' '}
+                  de{' '}
+                  <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
+                    {kpis.totalProdutos}
+                  </strong>{' '}
+                  produtos
+                </span>
+
+                {(termoBusca !== '' ||
+                  categoriaSelecionada !== 'Todas' ||
+                  filtroDisponibilidade !== 'todos') && (
+                  <button
+                    type="button"
+                    onClick={limparFiltros}
+                    className="font-medium text-[#E11D74] hover:underline cursor-pointer dark:text-[#F43F8E]"
+                  >
+                    Limpar filtros ativos
+                  </button>
+                )}
+              </div>
+
+              <InventoryTable
+                produtos={produtosFiltrados}
+                totalSemFiltro={kpis.totalProdutos}
+                onAjustarEstoque={aoAjustarEstoque}
+                onEditarProduto={abrirModalEditar}
+                onSolicitarExclusao={setProdutoParaExcluir}
+                onLimparFiltros={limparFiltros}
+                onAbrirNovoProduto={abrirModalNovo}
+              />
+            </section>
+          </>
+        ) : (
+          <CategoriesPanel
+            categorias={categorias}
             contagemPorCategoria={kpis.contagemPorCategoria}
-            totalGeral={kpis.totalProdutos}
+            unidadesPorCategoria={kpis.unidadesPorCategoria}
+            onAdicionarCategoria={aoAdicionarCategoria}
+            onRenomearCategoria={aoRenomearCategoria}
+            onRemoverCategoria={aoRemoverCategoria}
+            onVerProdutosCategoria={aoVerProdutosCategoria}
           />
-
-          <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-            <span>
-              Exibindo{' '}
-              <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
-                {produtosFiltrados.length}
-              </strong>{' '}
-              de{' '}
-              <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
-                {kpis.totalProdutos}
-              </strong>{' '}
-              produtos
-            </span>
-
-            {(termoBusca !== '' ||
-              categoriaSelecionada !== 'Todas' ||
-              filtroDisponibilidade !== 'todos') && (
-              <button
-                type="button"
-                onClick={limparFiltros}
-                className="font-medium text-[#E11D74] hover:underline cursor-pointer dark:text-[#F43F8E]"
-              >
-                Limpar filtros ativos
-              </button>
-            )}
-          </div>
-
-          <InventoryTable
-            produtos={produtosFiltrados}
-            totalSemFiltro={kpis.totalProdutos}
-            onAjustarEstoque={aoAjustarEstoque}
-            onEditarProduto={abrirModalEditar}
-            onSolicitarExclusao={setProdutoParaExcluir}
-            onLimparFiltros={limparFiltros}
-            onAbrirNovoProduto={abrirModalNovo}
-          />
-        </section>
+        )}
       </main>
 
       {/* Modais de ação */}
       <ProductFormModal
         aberto={modalAberto}
         produtoEmEdicao={produtoEmEdicao}
+        categorias={categorias}
         onFechar={fecharModal}
         onSalvar={aoSalvarProduto}
       />
