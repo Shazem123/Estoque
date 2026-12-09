@@ -1,0 +1,44 @@
+appId: com.wepink.gerenciador-estoque
+productName: Gerenciador de Estoque Wepink
+copyright: Copyright © 2026 Gerenciador de Estoque Wepink
+
+directories:
+  buildResources: electron/resources
+  output: release
+
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-${arch}-${target}.${ext}"
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Gerenciador de Estoque Wepink
+  language: "1046"
+
+mac:
+  category: public.app-category.business
+  target:
+    - dmg
+
+linux:
+  category: Office
+  target:
+    - AppImage
+    - deb
