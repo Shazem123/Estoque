@@ -1,0 +1,6 @@
+{
+  "name": "Gerenciador de Estoque Wepink",
+  "description": "Painel de controle de estoque para produtos Wepink com KPIs em tempo real, filtros por categoria, ajuste rápido de quantidade e preços em Real (R$).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
