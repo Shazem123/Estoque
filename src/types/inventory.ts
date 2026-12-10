@@ -7,6 +7,8 @@ export type CategoriaProduto = string;
 export interface CategoriaItem {
   id: string;
   name: CategoriaProduto;
+  /** Preço padrão opcional em centavos de Real (R$). Null significa sem preço padrão. */
+  precoPadraoCentavos: number | null;
 }
 
 export const CATEGORIAS_PADRAO: CategoriaProduto[] = [

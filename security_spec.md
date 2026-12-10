@@ -6,7 +6,7 @@
 2. **No Self-Privilege Escalation**: Non-admin users can NEVER create `/members/{uid}` with an arbitrary role or without a matching admin-issued `/invites/{inviteId}` document whose `email` matches `request.auth.token.email.lower()` and whose `role` matches `incoming().role`. Only admins can update or delete `/members/{userId}`.
 3. **Atomic Invite Redemption**: A non-admin user may delete `/invites/{inviteId}` ONLY if the invite matches their verified email AND `/members/{request.auth.uid}` exists atomically after the batch (`existsAfter`).
 4. **PII Isolation**: User email addresses are stored exclusively in `/memberProfiles/{userId}` and `/invites/{inviteId}`, never in `/members/{userId}`, and are strictly readable only by the owner (`userId == request.auth.uid`) or an admin.
-5. **Product & Category Integrity**: Product `quantidade` and `estoqueMinimo` are non-negative integers (`0..1000000`), `precoCentavos` is `null` or non-negative integer (`0..1000000000`), strings enforce explicit `minLength`/`maxLength` matching `firebase-blueprint.json`, `createdBy`/`createdAt` are immutable, and timestamps strictly equal `request.time`.
+5. **Product & Category Integrity**: Product `quantidade` and `estoqueMinimo` are non-negative integers (`0..1000000`), Product `precoCentavos` and optional Category `precoPadraoCentavos` are `null` or non-negative integers (`0..1000000000`), strings enforce explicit `minLength`/`maxLength` matching `firebase-blueprint.json`, `createdBy`/`createdAt` are immutable, and timestamps strictly equal `request.time`.
 6. **Path Variable Hardening**: Every single-document operation (`get`, `create`, `update`, `delete`) validates document IDs against `^[a-zA-Z0-9_\-]+$` (max 128 chars).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads

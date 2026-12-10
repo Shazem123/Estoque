@@ -22,6 +22,7 @@ import {
   assinarCategoriasCloud,
   assinarEquipeAdmin,
   assinarProdutosCloud,
+  atualizarCategoriaCloud,
   atualizarProdutoCloud,
   cancelarConviteCloud,
   convidarMembroCloud,
@@ -29,7 +30,6 @@ import {
   removerCategoriaCloud,
   removerMembroCloud,
   removerProdutoCloud,
-  renomearCategoriaCloud,
   verificarOuAtivarAcesso,
 } from './services/cloudInventoryService';
 import { carregarTema, salvarTema } from './services/inventoryService';
@@ -501,13 +501,17 @@ export default function App() {
     }
   };
 
-  const aoAdicionarCategoria = async (nome: string): Promise<string | null> => {
+  const aoAdicionarCategoria = async (
+    nome: string,
+    precoPadraoCentavos: number | null
+  ): Promise<string | null> => {
     if (!uid) return 'Sessão expirada.';
     try {
       const resultado = await adicionarCategoriaCloud(
         categoriasItens,
         nome,
-        uid
+        uid,
+        precoPadraoCentavos
       );
       if (!resultado.ok) return resultado.erro;
       setAvisoTemporario(`Categoria "${resultado.nomeFinal}" adicionada.`);
@@ -539,31 +543,39 @@ export default function App() {
     }
   };
 
-  const aoRenomearCategoria = async (
-    categoryId: string,
-    nomeAntigo: string,
-    nomeNovo: string
+  const aoAtualizarCategoria = async (
+    categoriaAtual: CategoriaItem,
+    nomeNovo: string,
+    precoPadraoCentavos: number | null,
+    aplicarAosProdutos: boolean
   ): Promise<string | null> => {
     if (!uid) return 'Sessão expirada.';
     try {
-      const resultado = await renomearCategoriaCloud(
+      const resultado = await atualizarCategoriaCloud(
         categoriasItens,
         produtos,
-        categoryId,
-        nomeAntigo,
+        categoriaAtual,
         nomeNovo,
+        precoPadraoCentavos,
+        aplicarAosProdutos,
         uid
       );
       if (!resultado.ok) return resultado.erro;
-      if (categoriaSelecionada === nomeAntigo) {
+      if (categoriaSelecionada === categoriaAtual.name) {
         setCategoriaSelecionada(resultado.nomeFinal);
       }
-      setAvisoTemporario(
-        `Categoria "${nomeAntigo}" renomeada para "${resultado.nomeFinal}".`
-      );
+      if (aplicarAosProdutos && resultado.produtosAtualizados > 0) {
+        setAvisoTemporario(
+          `Categoria "${resultado.nomeFinal}" salva e preço aplicado em ${resultado.produtosAtualizados} ${
+            resultado.produtosAtualizados === 1 ? 'produto' : 'produtos'
+          }.`
+        );
+      } else {
+        setAvisoTemporario(`Categoria "${resultado.nomeFinal}" atualizada.`);
+      }
       return null;
     } catch (error) {
-      return extrairMensagemErro(error, 'Não foi possível renomear categoria.');
+      return extrairMensagemErro(error, 'Não foi possível atualizar categoria.');
     }
   };
 
@@ -665,7 +677,7 @@ export default function App() {
     abaAtiva === 'estoque'
       ? 'Sincronizado na nuvem em tempo real para toda a equipe.'
       : abaAtiva === 'categorias'
-        ? 'Crie ou renomeie categorias compartilhadas. Produtos vinculados atualizam automaticamente.'
+        ? 'Crie categorias, defina um preço padrão em Real e mantenha os produtos sincronizados.'
         : 'Gerencie quais contas Google podem visualizar e editar este estoque.';
 
   return (
@@ -826,7 +838,7 @@ export default function App() {
             unidadesPorCategoria={kpis.unidadesPorCategoria}
             onAdicionarCategoria={aoAdicionarCategoria}
             onAdicionarCategoriasPadrao={aoAdicionarCategoriasPadrao}
-            onRenomearCategoria={aoRenomearCategoria}
+            onAtualizarCategoria={aoAtualizarCategoria}
             onRemoverCategoria={aoRemoverCategoria}
             onVerProdutosCategoria={aoVerProdutosCategoria}
           />
@@ -850,6 +862,7 @@ export default function App() {
         aberto={modalAberto}
         produtoEmEdicao={produtoEmEdicao}
         categorias={nomesCategorias}
+        categoriasItens={categoriasItens}
         onFechar={fecharModal}
         onSalvar={(dados) => void aoSalvarProduto(dados)}
       />

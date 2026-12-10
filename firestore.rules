@@ -63,6 +63,15 @@ service cloud.firestore {
         );
     }
 
+    function isValidOptionalPrice(val) {
+      return val == null
+        || (
+          val is int
+          && val >= 0
+          && val <= 1000000000
+        );
+    }
+
     // =========================================================================
     // Validation Blueprints (Anti-Update-Gap Helpers)
     // =========================================================================
@@ -103,14 +112,7 @@ service cloud.firestore {
         && data.estoqueMinimo is int
         && data.estoqueMinimo >= 0
         && data.estoqueMinimo <= 1000000
-        && (
-          data.precoCentavos == null
-          || (
-            data.precoCentavos is int
-            && data.precoCentavos >= 0
-            && data.precoCentavos <= 1000000000
-          )
-        )
+        && isValidOptionalPrice(data.precoCentavos)
         && isValidId(data.createdBy)
         && isValidId(data.updatedBy)
         && data.createdAt is timestamp
@@ -119,11 +121,12 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['name', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'precoPadraoCentavos', 'createdBy', 'createdAt', 'updatedAt'])
         && data.name is string
         && data.name.size() >= 2
         && data.name.size() <= 60
         && data.name.lower() != 'todas'
+        && (!('precoPadraoCentavos' in data) || isValidOptionalPrice(data.precoPadraoCentavos))
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -197,6 +200,8 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['quantidade', 'updatedBy', 'updatedAt'])
           // Action: Renomear categoria em lote
           || incoming().diff(existing()).affectedKeys().hasOnly(['categoria', 'updatedBy', 'updatedAt'])
+          // Action: Aplicar preço padrão da categoria em lote (com ou sem renomear categoria)
+          || incoming().diff(existing()).affectedKeys().hasOnly(['categoria', 'precoCentavos', 'updatedBy', 'updatedAt'])
           // Action: Edição completa do produto
           || incoming().diff(existing()).affectedKeys().hasOnly([
             'nome',
@@ -236,8 +241,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isTeamMember()
         && (
-          // Action: Renomear categoria
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+          // Action: Atualizar nome e/ou preço padrão da categoria
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'precoPadraoCentavos', 'updatedAt'])
         );
 
       allow delete: if isValidId(categoryId) && isTeamMember();

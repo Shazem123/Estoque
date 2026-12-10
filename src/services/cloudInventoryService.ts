@@ -254,6 +254,10 @@ export function assinarCategoriasCloud(
           return {
             id: docSnap.id,
             name: typeof d.name === 'string' ? d.name : '',
+            precoPadraoCentavos:
+              d.precoPadraoCentavos === null || d.precoPadraoCentavos === undefined
+                ? null
+                : sanitizarPreco(Number(d.precoPadraoCentavos)),
           };
         })
         .filter((item) => item.name.length >= 2)
@@ -370,7 +374,8 @@ export async function removerProdutoCloud(id: string): Promise<void> {
 export async function adicionarCategoriaCloud(
   categoriasAtuais: CategoriaItem[],
   nomeBruto: string,
-  uid: string
+  uid: string,
+  precoPadraoCentavos: number | null = null
 ): Promise<{ ok: true; nomeFinal: string } | { ok: false; erro: string }> {
   const nome = normalizarTexto(nomeBruto, MAX_NOME_CATEGORIA);
 
@@ -401,6 +406,7 @@ export async function adicionarCategoriaCloud(
   try {
     await setDoc(doc(db, 'categories', id), {
       name: nome,
+      precoPadraoCentavos: sanitizarPreco(precoPadraoCentavos),
       createdBy: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -429,6 +435,7 @@ export async function adicionarCategoriasPadraoCloud(
     const id = gerarIdSeguro('cat');
     batch.set(doc(db, 'categories', id), {
       name: nome,
+      precoPadraoCentavos: null,
       createdBy: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -443,15 +450,20 @@ export async function adicionarCategoriasPadraoCloud(
   }
 }
 
-export async function renomearCategoriaCloud(
+export async function atualizarCategoriaCloud(
   categoriasAtuais: CategoriaItem[],
   produtosAtuais: Produto[],
-  categoryId: string,
-  nomeAntigo: string,
+  categoriaAtual: CategoriaItem,
   nomeNovoBruto: string,
+  precoPadraoNovo: number | null,
+  aplicarPrecoAosProdutos: boolean,
   uid: string
-): Promise<{ ok: true; nomeFinal: string } | { ok: false; erro: string }> {
+): Promise<
+  | { ok: true; nomeFinal: string; produtosAtualizados: number }
+  | { ok: false; erro: string }
+> {
   const nomeNovo = normalizarTexto(nomeNovoBruto, MAX_NOME_CATEGORIA);
+  const precoSanitizado = sanitizarPreco(precoPadraoNovo);
 
   if (nomeNovo.length < 2) {
     return {
@@ -468,7 +480,7 @@ export async function renomearCategoriaCloud(
   if (
     categoriasAtuais.some(
       (cat) =>
-        cat.id !== categoryId &&
+        cat.id !== categoriaAtual.id &&
         cat.name.toLowerCase() === nomeNovo.toLowerCase()
     )
   ) {
@@ -478,30 +490,78 @@ export async function renomearCategoriaCloud(
     };
   }
 
-  if (nomeNovo === nomeAntigo) {
-    return { ok: true, nomeFinal: nomeNovo };
+  const renomeou = nomeNovo !== categoriaAtual.name;
+  const mudouPreco = precoSanitizado !== categoriaAtual.precoPadraoCentavos;
+  const deveAplicarPreco =
+    aplicarPrecoAosProdutos && precoSanitizado !== null;
+
+  if (!renomeou && !mudouPreco && !deveAplicarPreco) {
+    return { ok: true, nomeFinal: nomeNovo, produtosAtualizados: 0 };
   }
 
-  const vinculados = produtosAtuais.filter((p) => p.categoria === nomeAntigo);
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'categories', categoryId), {
-    name: nomeNovo,
-    updatedAt: serverTimestamp(),
-  });
+  const vinculados = produtosAtuais.filter(
+    (p) => p.categoria === categoriaAtual.name
+  );
+  const precisaAtualizarProdutos =
+    vinculados.length > 0 && (renomeou || deveAplicarPreco);
 
-  for (const produto of vinculados) {
-    batch.update(doc(db, 'products', produto.id), {
-      categoria: nomeNovo,
-      updatedBy: uid,
-      updatedAt: serverTimestamp(),
-    });
-  }
-
+  const TAMANHO_LOTE = 450;
   try {
-    await batch.commit();
-    return { ok: true, nomeFinal: nomeNovo };
+    // Atualiza o documento da categoria junto com o primeiro lote de produtos
+    const primeiroLoteProdutos = precisaAtualizarProdutos
+      ? vinculados.slice(0, TAMANHO_LOTE)
+      : [];
+
+    const batchInicial = writeBatch(db);
+    if (renomeou || mudouPreco) {
+      batchInicial.update(doc(db, 'categories', categoriaAtual.id), {
+        name: nomeNovo,
+        precoPadraoCentavos: precoSanitizado,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const produto of primeiroLoteProdutos) {
+      const patch: Record<string, unknown> = {
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      };
+      if (renomeou) patch.categoria = nomeNovo;
+      if (deveAplicarPreco) patch.precoCentavos = precoSanitizado;
+      batchInicial.update(doc(db, 'products', produto.id), patch);
+    }
+
+    await batchInicial.commit();
+
+    // Lotes adicionais caso haja mais de 450 produtos vinculados
+    if (precisaAtualizarProdutos && vinculados.length > TAMANHO_LOTE) {
+      for (let i = TAMANHO_LOTE; i < vinculados.length; i += TAMANHO_LOTE) {
+        const chunk = vinculados.slice(i, i + TAMANHO_LOTE);
+        const batchExtra = writeBatch(db);
+        for (const produto of chunk) {
+          const patch: Record<string, unknown> = {
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          };
+          if (renomeou) patch.categoria = nomeNovo;
+          if (deveAplicarPreco) patch.precoCentavos = precoSanitizado;
+          batchExtra.update(doc(db, 'products', produto.id), patch);
+        }
+        await batchExtra.commit();
+      }
+    }
+
+    return {
+      ok: true,
+      nomeFinal: nomeNovo,
+      produtosAtualizados: precisaAtualizarProdutos ? vinculados.length : 0,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `categories/${categoryId}`);
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `categories/${categoriaAtual.id}`
+    );
   }
 }
 

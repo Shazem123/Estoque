@@ -77,6 +77,10 @@
           "minLength": 2,
           "maxLength": 60
         },
+        "precoPadraoCentavos": {
+          "type": "integer",
+          "description": "Preço padrão opcional da categoria em centavos de Real (null ou inteiro entre 0 e 1000000000)."
+        },
         "createdBy": {
           "type": "string",
           "description": "UID do membro que criou a categoria.",

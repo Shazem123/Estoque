@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import {
-  CATEGORIAS_PADRAO,
+  CategoriaItem,
   CategoriaProduto,
   ESTOQUE_MINIMO_PADRAO,
   Produto,
@@ -9,6 +9,7 @@ import {
 } from '../types/inventory';
 import {
   centavosParaInput,
+  formatarReal,
   parseInputParaCentavos,
 } from '../utils/currency';
 
@@ -16,6 +17,7 @@ interface ProductFormModalProps {
   aberto: boolean;
   produtoEmEdicao: Produto | null;
   categorias: CategoriaProduto[];
+  categoriasItens: CategoriaItem[];
   onFechar: () => void;
   onSalvar: (dados: ProdutoInput) => void;
 }
@@ -24,6 +26,7 @@ export function ProductFormModal({
   aberto,
   produtoEmEdicao,
   categorias,
+  categoriasItens,
   onFechar,
   onSalvar,
 }: ProductFormModalProps) {
@@ -35,7 +38,17 @@ export function ProductFormModal({
     String(ESTOQUE_MINIMO_PADRAO)
   );
   const [precoTexto, setPrecoTexto] = useState('');
+  const [precoEditadoManualmente, setPrecoEditadoManualmente] = useState(false);
+  const [usandoPrecoPadrao, setUsandoPrecoPadrao] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+
+  const mapaPrecoPadrao = useMemo(() => {
+    const mapa = new Map<string, number | null>();
+    for (const item of categoriasItens) {
+      mapa.set(item.name.toLowerCase(), item.precoPadraoCentavos);
+    }
+    return mapa;
+  }, [categoriasItens]);
 
   useEffect(() => {
     if (!aberto) return;
@@ -46,15 +59,21 @@ export function ProductFormModal({
       setQuantidadeTexto(String(produtoEmEdicao.quantidade));
       setEstoqueMinimoTexto(String(produtoEmEdicao.estoqueMinimo));
       setPrecoTexto(centavosParaInput(produtoEmEdicao.precoCentavos));
+      setPrecoEditadoManualmente(true);
+      setUsandoPrecoPadrao(false);
     } else {
+      const precoInicial =
+        mapaPrecoPadrao.get(categoriaPadrao.toLowerCase()) ?? null;
       setNome('');
       setCategoria(categoriaPadrao);
       setQuantidadeTexto('1');
       setEstoqueMinimoTexto(String(ESTOQUE_MINIMO_PADRAO));
-      setPrecoTexto('');
+      setPrecoTexto(centavosParaInput(precoInicial));
+      setPrecoEditadoManualmente(false);
+      setUsandoPrecoPadrao(precoInicial !== null);
     }
     setErro(null);
-  }, [aberto, produtoEmEdicao, categoriaPadrao]);
+  }, [aberto, produtoEmEdicao, categoriaPadrao, mapaPrecoPadrao]);
 
   useEffect(() => {
     if (!aberto) return;
@@ -68,6 +87,9 @@ export function ProductFormModal({
   }, [aberto, onFechar]);
 
   if (!aberto) return null;
+
+  const precoPadraoCategoriaAtual =
+    mapaPrecoPadrao.get(categoria.trim().toLowerCase()) ?? null;
 
   const quantidadeAtual = Math.max(0, parseInt(quantidadeTexto || '0', 10) || 0);
   const estoqueMinimoAtual = Math.max(
@@ -83,6 +105,23 @@ export function ProductFormModal({
   const alterarEstoqueMinimoModal = (delta: number) => {
     const proximo = Math.max(0, estoqueMinimoAtual + delta);
     setEstoqueMinimoTexto(String(proximo));
+  };
+
+  const aoAlterarCategoria = (novaCategoria: string) => {
+    setCategoria(novaCategoria);
+    if (!produtoEmEdicao && !precoEditadoManualmente) {
+      const precoPadrao =
+        mapaPrecoPadrao.get(novaCategoria.trim().toLowerCase()) ?? null;
+      setPrecoTexto(centavosParaInput(precoPadrao));
+      setUsandoPrecoPadrao(precoPadrao !== null);
+    }
+  };
+
+  const aplicarPrecoPadraoCategoria = () => {
+    if (precoPadraoCategoriaAtual === null) return;
+    setPrecoTexto(centavosParaInput(precoPadraoCategoriaAtual));
+    setPrecoEditadoManualmente(false);
+    setUsandoPrecoPadrao(true);
   };
 
   const aoSairDoCampoPreco = () => {
@@ -122,7 +161,9 @@ export function ProductFormModal({
       qtdBruta > 1_000_000 ||
       !Number.isInteger(qtdBruta)
     ) {
-      setErro('A quantidade em estoque deve ser um número inteiro maior ou igual a 0.');
+      setErro(
+        'A quantidade em estoque deve ser um número inteiro maior ou igual a 0.'
+      );
       return;
     }
 
@@ -154,6 +195,10 @@ export function ProductFormModal({
       precoCentavos: resultadoPreco.centavos,
     });
   };
+
+  const precoAtualFormatadoIgualPadrao =
+    precoPadraoCategoriaAtual !== null &&
+    precoTexto.trim() === centavosParaInput(precoPadraoCategoriaAtual);
 
   return (
     <div
@@ -218,17 +263,22 @@ export function ProductFormModal({
               <select
                 id="produto-categoria"
                 value={categoria}
-                onChange={(e) => setCategoria(e.target.value)}
+                onChange={(e) => aoAlterarCategoria(e.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-[#F43F8E]"
               >
                 {(categorias.includes(categoria) || !categoria
                   ? categorias
                   : [...categorias, categoria]
-                ).map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
+                ).map((cat) => {
+                  const precoCat = mapaPrecoPadrao.get(cat.toLowerCase()) ?? null;
+                  return (
+                    <option key={cat} value={cat}>
+                      {precoCat !== null
+                        ? `${cat} — ${formatarReal(precoCat)}`
+                        : cat}
+                    </option>
+                  );
+                })}
               </select>
             ) : (
               <input
@@ -237,7 +287,7 @@ export function ProductFormModal({
                 required
                 maxLength={60}
                 value={categoria}
-                onChange={(e) => setCategoria(e.target.value)}
+                onChange={(e) => aoAlterarCategoria(e.target.value)}
                 placeholder="Ex.: Perfumaria, Body Splash, Skincare..."
                 className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-[#F43F8E]"
               />
@@ -334,12 +384,30 @@ export function ProductFormModal({
 
           {/* Preço opcional em BRL */}
           <div>
-            <label
-              htmlFor="produto-preco"
-              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
-            >
-              Preço (opcional)
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="produto-preco"
+                className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+              >
+                Preço (opcional)
+              </label>
+
+              {precoPadraoCategoriaAtual !== null &&
+                (usandoPrecoPadrao && precoAtualFormatadoIgualPadrao ? (
+                  <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Padrão da categoria
+                  </span>
+                ) : !precoAtualFormatadoIgualPadrao ? (
+                  <button
+                    type="button"
+                    onClick={aplicarPrecoPadraoCategoria}
+                    className="text-xs font-medium text-[#E11D74] hover:underline cursor-pointer dark:text-[#F43F8E]"
+                  >
+                    Usar padrão ({formatarReal(precoPadraoCategoriaAtual)})
+                  </button>
+                ) : null)}
+            </div>
+
             <div className="relative mt-1.5">
               <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-xs font-medium text-zinc-500 dark:text-zinc-400">
                 R$
@@ -354,6 +422,8 @@ export function ProductFormModal({
                   // Impede digitação de sinal negativo no campo de preço
                   if (proximo.includes('-')) return;
                   setPrecoTexto(proximo);
+                  setPrecoEditadoManualmente(true);
+                  setUsandoPrecoPadrao(false);
                 }}
                 onBlur={aoSairDoCampoPreco}
                 placeholder="0,00"
