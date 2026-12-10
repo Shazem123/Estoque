@@ -27,7 +27,7 @@ export function ProductFormModal({
   onFechar,
   onSalvar,
 }: ProductFormModalProps) {
-  const categoriaPadrao = categorias[0] ?? CATEGORIAS_PADRAO[0];
+  const categoriaPadrao = categorias[0] ?? '';
   const [nome, setNome] = useState('');
   const [categoria, setCategoria] = useState<CategoriaProduto>(categoriaPadrao);
   const [quantidadeTexto, setQuantidadeTexto] = useState('0');
@@ -97,9 +97,19 @@ export function ProductFormModal({
     e.preventDefault();
     setErro(null);
 
-    const nomeLimpo = nome.trim();
-    if (nomeLimpo.length < 2) {
-      setErro('Informe o nome do produto (pelo menos 2 caracteres).');
+    const nomeLimpo = nome.trim().replace(/\s+/g, ' ');
+    if (nomeLimpo.length < 2 || nomeLimpo.length > 120) {
+      setErro('Informe o nome do produto (entre 2 e 120 caracteres).');
+      return;
+    }
+
+    const categoriaLimpa = categoria.trim().replace(/\s+/g, ' ');
+    if (
+      categoriaLimpa.length < 2 ||
+      categoriaLimpa.length > 60 ||
+      categoriaLimpa.toLowerCase() === 'todas'
+    ) {
+      setErro('Informe uma categoria válida (entre 2 e 60 caracteres).');
       return;
     }
 
@@ -109,6 +119,7 @@ export function ProductFormModal({
       quantidadeTexto.trim() === '' ||
       !Number.isFinite(qtdBruta) ||
       qtdBruta < 0 ||
+      qtdBruta > 1_000_000 ||
       !Number.isInteger(qtdBruta)
     ) {
       setErro('A quantidade em estoque deve ser um número inteiro maior ou igual a 0.');
@@ -121,6 +132,7 @@ export function ProductFormModal({
       estoqueMinimoTexto.trim() === '' ||
       !Number.isFinite(minimoBruto) ||
       minimoBruto < 0 ||
+      minimoBruto > 1_000_000 ||
       !Number.isInteger(minimoBruto)
     ) {
       setErro('O estoque mínimo deve ser um número inteiro maior ou igual a 0.');
@@ -136,7 +148,7 @@ export function ProductFormModal({
 
     onSalvar({
       nome: nomeLimpo,
-      categoria,
+      categoria: categoriaLimpa,
       quantidade: qtdBruta,
       estoqueMinimo: minimoBruto,
       precoCentavos: resultadoPreco.centavos,
@@ -186,6 +198,7 @@ export function ProductFormModal({
               type="text"
               autoFocus
               required
+              maxLength={120}
               value={nome}
               onChange={(e) => setNome(e.target.value)}
               placeholder="Ex.: Body Splash Infinity 200ml"
@@ -201,21 +214,34 @@ export function ProductFormModal({
             >
               Categoria
             </label>
-            <select
-              id="produto-categoria"
-              value={categoria}
-              onChange={(e) => setCategoria(e.target.value)}
-              className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-[#F43F8E]"
-            >
-              {(categorias.includes(categoria)
-                ? categorias
-                : [...categorias, categoria]
-              ).map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+            {categorias.length > 0 ? (
+              <select
+                id="produto-categoria"
+                value={categoria}
+                onChange={(e) => setCategoria(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-[#F43F8E]"
+              >
+                {(categorias.includes(categoria) || !categoria
+                  ? categorias
+                  : [...categorias, categoria]
+                ).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id="produto-categoria"
+                type="text"
+                required
+                maxLength={60}
+                value={categoria}
+                onChange={(e) => setCategoria(e.target.value)}
+                placeholder="Ex.: Perfumaria, Body Splash, Skincare..."
+                className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-[#F43F8E]"
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

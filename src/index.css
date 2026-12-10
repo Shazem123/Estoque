@@ -13,6 +13,10 @@
     scroll-behavior: smooth;
   }
 
+  body {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
   h1,
   h2,
   h3,

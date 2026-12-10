@@ -1,51 +1,93 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { LogOut, Moon, Sun } from 'lucide-react';
+import { AuthGateScreen } from './components/AuthGateScreen';
 import { CategoriesPanel } from './components/CategoriesPanel';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { Header } from './components/Header';
 import { InventoryFilters } from './components/InventoryFilters';
 import { InventoryTable } from './components/InventoryTable';
 import { KpiStrip } from './components/KpiStrip';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProductFormModal } from './components/ProductFormModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { TeamPanel } from './components/TeamPanel';
+import { auth, googleProvider } from './firebase';
 import {
-  adicionarCategoria,
-  ajustarQuantidadeProduto,
-  atualizarProduto,
-  carregarCategorias,
-  carregarProdutos,
-  carregarTema,
-  criarProduto,
-  removerCategoria,
-  removerProduto,
-  renomearCategoria,
-  salvarTema,
-} from './services/inventoryService';
+  aceitarConviteEquipe,
+  adicionarCategoriaCloud,
+  adicionarCategoriasPadraoCloud,
+  ajustarQuantidadeCloud,
+  alterarPapelMembroCloud,
+  assinarCategoriasCloud,
+  assinarEquipeAdmin,
+  assinarProdutosCloud,
+  atualizarProdutoCloud,
+  cancelarConviteCloud,
+  convidarMembroCloud,
+  criarProdutoCloud,
+  removerCategoriaCloud,
+  removerMembroCloud,
+  removerProdutoCloud,
+  renomearCategoriaCloud,
+  verificarOuAtivarAcesso,
+} from './services/cloudInventoryService';
+import { carregarTema, salvarTema } from './services/inventoryService';
 import {
   AbaApp,
+  CategoriaItem,
   CategoriaProduto,
+  ConviteEquipe,
   FiltroDisponibilidade,
+  MembroEquipe,
+  PapelMembro,
   Produto,
   ProdutoInput,
   TemaApp,
 } from './types/inventory';
 
-/**
- * Componente principal do Gerenciador de Estoque Wepink.
- *
- * COMO FUNCIONA O FLUXO DE DADOS AQUI:
- * 1. Ao abrir, carregamos os produtos, categorias e tema salvos localmente (`inventoryService`).
- * 2. Toda alteração (+ / -, cadastrar, editar, excluir, gerenciar categorias) passa
- *    pelas funções do `inventoryService`, que validam as regras e gravam no localStorage.
- * 3. O estado do React recebe as listas atualizadas e recalcula KPIs e filtros
- *    automaticamente via `useMemo`.
- */
+function extrairMensagemErro(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback;
+  const msg = error.message;
+  if (msg.includes('auth/popup-closed-by-user')) {
+    return 'A janela de login do Google foi fechada antes de concluir.';
+  }
+  if (msg.includes('auth/unauthorized-domain')) {
+    return 'Este domínio ainda não foi autorizado no Firebase Authentication. Adicione o endereço da Vercel em Domínios autorizados no Console do Firebase.';
+  }
+  if (msg.toLowerCase().includes('quota')) {
+    return 'Limite diário gratuito do banco de dados atingido. Tente novamente amanhã.';
+  }
+  return fallback;
+}
+
 export default function App() {
-  const [produtos, setProdutos] = useState<Produto[]>(() => carregarProdutos());
-  const [categorias, setCategorias] = useState<CategoriaProduto[]>(() =>
-    carregarCategorias(produtos)
-  );
   const [tema, setTema] = useState<TemaApp>(() => carregarTema());
 
+  // Estado de autenticação e autorização na equipe
+  const [authReady, setAuthReady] = useState(false);
+  const [usuario, setUsuario] = useState<User | null>(null);
+  const [statusAcesso, setStatusAcesso] = useState<
+    'loading' | 'authorized' | 'invited' | 'pending'
+  >('loading');
+  const [papel, setPapel] = useState<PapelMembro>('editor');
+  const [convitePendente, setConvitePendente] = useState<ConviteEquipe | null>(
+    null
+  );
+  const [erroAuth, setErroAuth] = useState<string | null>(null);
+  const [authOcupado, setAuthOcupado] = useState(false);
+
+  // Dados sincronizados em tempo real pelo Firestore
+  const [produtos, setProdutos] = useState<Produto[]>([]);
+  const [categoriasItens, setCategoriasItens] = useState<CategoriaItem[]>([]);
+  const [carregandoDados, setCarregandoDados] = useState(true);
+  const [membrosEquipe, setMembrosEquipe] = useState<MembroEquipe[]>([]);
+  const [convitesEquipe, setConvitesEquipe] = useState<ConviteEquipe[]>([]);
+  const [erroSincronizacao, setErroSincronizacao] = useState<string | null>(
+    null
+  );
+
+  // Estado da interface
   const [abaAtiva, setAbaAtiva] = useState<AbaApp>('estoque');
   const [termoBusca, setTermoBusca] = useState('');
   const [categoriaSelecionada, setCategoriaSelecionada] = useState<
@@ -56,10 +98,12 @@ export default function App() {
 
   const [modalAberto, setModalAberto] = useState(false);
   const [produtoEmEdicao, setProdutoEmEdicao] = useState<Produto | null>(null);
-  const [produtoParaExcluir, setProdutoParaExcluir] = useState<Produto | null>(null);
+  const [produtoParaExcluir, setProdutoParaExcluir] = useState<Produto | null>(
+    null
+  );
   const [avisoTemporario, setAvisoTemporario] = useState<string | null>(null);
 
-  // Sincroniza a classe `.dark` no <html> para ativar o tema escuro do Tailwind v4
+  // Sincroniza tema claro/escuro
   useEffect(() => {
     const raiz = document.documentElement;
     if (tema === 'dark') {
@@ -70,14 +114,148 @@ export default function App() {
     salvarTema(tema);
   }, [tema]);
 
-  // Limpa notificações discretas após 3 segundos
   useEffect(() => {
     if (!avisoTemporario) return;
-    const timer = window.setTimeout(() => setAvisoTemporario(null), 3000);
+    const timer = window.setTimeout(() => setAvisoTemporario(null), 3200);
     return () => window.clearTimeout(timer);
   }, [avisoTemporario]);
 
-  // KPIs derivados diretamente da lista de produtos (fonte única de verdade)
+  // Verifica status de acesso do usuário autenticado
+  const checarAcesso = useCallback(async (user: User) => {
+    setStatusAcesso('loading');
+    setErroAuth(null);
+    try {
+      const resultado = await verificarOuAtivarAcesso(user);
+      if (resultado.status === 'authorized') {
+        setPapel(resultado.role);
+        setConvitePendente(null);
+        setStatusAcesso('authorized');
+      } else if (resultado.status === 'invited') {
+        setConvitePendente(resultado.invite);
+        setStatusAcesso('invited');
+      } else {
+        setConvitePendente(null);
+        setStatusAcesso('pending');
+      }
+    } catch (error) {
+      setErroAuth(
+        extrairMensagemErro(
+          error,
+          'Não foi possível verificar suas permissões de acesso na nuvem.'
+        )
+      );
+      setStatusAcesso('pending');
+    }
+  }, []);
+
+  // Observa estado da sessão Firebase Auth
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setUsuario(user);
+      setAuthReady(true);
+      if (user) {
+        void checarAcesso(user);
+      } else {
+        setStatusAcesso('loading');
+        setProdutos([]);
+        setCategoriasItens([]);
+        setMembrosEquipe([]);
+        setConvitesEquipe([]);
+        setConvitePendente(null);
+        setAbaAtiva('estoque');
+      }
+    });
+    return unsubscribe;
+  }, [checarAcesso]);
+
+  // Assina produtos e categorias em tempo real apenas quando autenticado e autorizado
+  const uid = usuario?.uid ?? null;
+  const autorizado = authReady && Boolean(uid) && statusAcesso === 'authorized';
+  const ehAdmin = autorizado && papel === 'admin';
+
+  useEffect(() => {
+    if (!autorizado) return;
+    setCarregandoDados(true);
+    setErroSincronizacao(null);
+
+    let produtosProntos = false;
+    let categoriasProntas = false;
+    const concluirSePronto = () => {
+      if (produtosProntos && categoriasProntas) {
+        setCarregandoDados(false);
+      }
+    };
+
+    const unsubProdutos = assinarProdutosCloud(
+      (lista) => {
+        setProdutos(lista);
+        produtosProntos = true;
+        concluirSePronto();
+      },
+      (err) => {
+        setErroSincronizacao(
+          extrairMensagemErro(err, 'Erro ao sincronizar produtos na nuvem.')
+        );
+        setCarregandoDados(false);
+      }
+    );
+
+    const unsubCategorias = assinarCategoriasCloud(
+      (lista) => {
+        setCategoriasItens(lista);
+        categoriasProntas = true;
+        concluirSePronto();
+      },
+      (err) => {
+        setErroSincronizacao(
+          extrairMensagemErro(err, 'Erro ao sincronizar categorias na nuvem.')
+        );
+        setCarregandoDados(false);
+      }
+    );
+
+    return () => {
+      unsubProdutos();
+      unsubCategorias();
+    };
+  }, [autorizado]);
+
+  // Assina membros e convites apenas para administradores
+  useEffect(() => {
+    if (!ehAdmin) {
+      setMembrosEquipe([]);
+      setConvitesEquipe([]);
+      if (abaAtiva === 'equipe') {
+        setAbaAtiva('estoque');
+      }
+      return;
+    }
+
+    const unsubEquipe = assinarEquipeAdmin(
+      ({ membros, convites }) => {
+        setMembrosEquipe(membros);
+        setConvitesEquipe(convites);
+      },
+      (err) => {
+        setErroSincronizacao(
+          extrairMensagemErro(err, 'Erro ao carregar a lista da equipe.')
+        );
+      }
+    );
+
+    return unsubEquipe;
+  }, [ehAdmin, abaAtiva]);
+
+  // Lista combinada de nomes de categorias para filtros e formulário
+  const nomesCategorias = useMemo(() => {
+    const conjunto = new Set<string>(categoriasItens.map((c) => c.name));
+    for (const prod of produtos) {
+      if (prod.categoria) conjunto.add(prod.categoria);
+    }
+    return Array.from(conjunto).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [categoriasItens, produtos]);
+
+  // KPIs derivados diretamente dos produtos sincronizados
   const kpis = useMemo(() => {
     let unidadesTotais = 0;
     let produtosEmFalta = 0;
@@ -104,7 +282,7 @@ export default function App() {
     };
   }, [produtos]);
 
-  // Lista filtrada por pesquisa, categoria e disponibilidade
+  // Lista filtrada
   const produtosFiltrados = useMemo(() => {
     const buscaNormalizada = termoBusca.trim().toLowerCase();
 
@@ -145,6 +323,116 @@ export default function App() {
     setTema((atual) => (atual === 'light' ? 'dark' : 'light'));
   };
 
+  const aoEntrarGoogle = async () => {
+    setAuthOcupado(true);
+    setErroAuth(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      setErroAuth(
+        extrairMensagemErro(
+          error,
+          'Não foi possível entrar com o Google. Tente novamente.'
+        )
+      );
+    } finally {
+      setAuthOcupado(false);
+    }
+  };
+
+  const aoAceitarConvite = async () => {
+    if (!usuario || !convitePendente) return;
+    setAuthOcupado(true);
+    setErroAuth(null);
+    try {
+      const novoPapel = await aceitarConviteEquipe(usuario, convitePendente);
+      setPapel(novoPapel);
+      setConvitePendente(null);
+      setStatusAcesso('authorized');
+      setAvisoTemporario('Bem-vindo ao estoque compartilhado!');
+    } catch (error) {
+      setErroAuth(
+        extrairMensagemErro(
+          error,
+          'Não foi possível ativar seu convite. Peça ao administrador para verificar.'
+        )
+      );
+    } finally {
+      setAuthOcupado(false);
+    }
+  };
+
+  const aoSair = async () => {
+    setErroAuth(null);
+    await signOut(auth);
+  };
+
+  // Tela de entrada / convite / acesso pendente
+  if (!authReady || (usuario && statusAcesso === 'loading')) {
+    return (
+      <AuthGateScreen
+        modo="loading"
+        tema={tema}
+        onAlternarTema={alternarTema}
+        onEntrarGoogle={aoEntrarGoogle}
+        onAceitarConvite={aoAceitarConvite}
+        onRecarregarAcesso={() => usuario && void checarAcesso(usuario)}
+        onSair={aoSair}
+      />
+    );
+  }
+
+  if (!usuario) {
+    return (
+      <AuthGateScreen
+        modo="login"
+        ocupado={authOcupado}
+        erro={erroAuth}
+        tema={tema}
+        onAlternarTema={alternarTema}
+        onEntrarGoogle={aoEntrarGoogle}
+        onAceitarConvite={aoAceitarConvite}
+        onRecarregarAcesso={() => {}}
+        onSair={aoSair}
+      />
+    );
+  }
+
+  if (statusAcesso === 'invited') {
+    return (
+      <AuthGateScreen
+        modo="invited"
+        emailUsuario={usuario.email}
+        convite={convitePendente}
+        ocupado={authOcupado}
+        erro={erroAuth}
+        tema={tema}
+        onAlternarTema={alternarTema}
+        onEntrarGoogle={aoEntrarGoogle}
+        onAceitarConvite={aoAceitarConvite}
+        onRecarregarAcesso={() => void checarAcesso(usuario)}
+        onSair={aoSair}
+      />
+    );
+  }
+
+  if (statusAcesso !== 'authorized') {
+    return (
+      <AuthGateScreen
+        modo="pending"
+        emailUsuario={usuario.email}
+        ocupado={authOcupado}
+        erro={erroAuth}
+        tema={tema}
+        onAlternarTema={alternarTema}
+        onEntrarGoogle={aoEntrarGoogle}
+        onAceitarConvite={aoAceitarConvite}
+        onRecarregarAcesso={() => void checarAcesso(usuario)}
+        onSair={aoSair}
+      />
+    );
+  }
+
   const abrirModalNovo = () => {
     setProdutoEmEdicao(null);
     setModalAberto(true);
@@ -160,71 +448,140 @@ export default function App() {
     setProdutoEmEdicao(null);
   };
 
-  const aoSalvarProduto = (dados: ProdutoInput) => {
-    if (produtoEmEdicao) {
-      setProdutos((atual) => atualizarProduto(atual, produtoEmEdicao.id, dados));
-      setAvisoTemporario(`"${dados.nome}" atualizado.`);
-    } else {
-      setProdutos((atual) => criarProduto(atual, dados));
-      setAvisoTemporario(`"${dados.nome}" adicionado ao estoque.`);
+  const aoSalvarProduto = async (dados: ProdutoInput) => {
+    if (!uid) return;
+    try {
+      // Se a categoria ainda não existir no Firestore (ex.: primeiro produto criado do zero), registra automaticamente
+      const jaExisteCategoria = categoriasItens.some(
+        (c) => c.name.toLowerCase() === dados.categoria.toLowerCase()
+      );
+      if (!jaExisteCategoria) {
+        await adicionarCategoriaCloud(categoriasItens, dados.categoria, uid);
+      }
+
+      if (produtoEmEdicao) {
+        await atualizarProdutoCloud(produtoEmEdicao.id, dados, uid);
+        setAvisoTemporario(`"${dados.nome}" atualizado na nuvem.`);
+      } else {
+        await criarProdutoCloud(dados, uid);
+        setAvisoTemporario(`"${dados.nome}" adicionado ao estoque.`);
+      }
+      fecharModal();
+    } catch (error) {
+      setErroSincronizacao(
+        extrairMensagemErro(error, 'Não foi possível salvar o produto.')
+      );
     }
-    fecharModal();
   };
 
-  const aoAjustarEstoque = (id: string, delta: number) => {
-    setProdutos((atual) => ajustarQuantidadeProduto(atual, id, delta));
+  const aoAjustarEstoque = async (id: string, delta: number) => {
+    if (!uid) return;
+    const alvo = produtos.find((p) => p.id === id);
+    if (!alvo) return;
+    try {
+      await ajustarQuantidadeCloud(alvo, delta, uid);
+    } catch (error) {
+      setErroSincronizacao(
+        extrairMensagemErro(error, 'Não foi possível atualizar a quantidade.')
+      );
+    }
   };
 
-  const confirmarExclusao = () => {
+  const confirmarExclusao = async () => {
     if (!produtoParaExcluir) return;
-    const nomeRemovido = produtoParaExcluir.nome;
-    setProdutos((atual) => removerProduto(atual, produtoParaExcluir.id));
+    const { id, nome } = produtoParaExcluir;
     setProdutoParaExcluir(null);
-    setAvisoTemporario(`"${nomeRemovido}" removido do estoque.`);
+    try {
+      await removerProdutoCloud(id);
+      setAvisoTemporario(`"${nome}" removido do estoque.`);
+    } catch (error) {
+      setErroSincronizacao(
+        extrairMensagemErro(error, 'Não foi possível remover o produto.')
+      );
+    }
   };
 
-  const aoAdicionarCategoria = (nome: string): string | null => {
-    const resultado = adicionarCategoria(categorias, nome);
-    if (!resultado.ok) return resultado.erro;
-
-    setCategorias(resultado.categorias);
-    setAvisoTemporario(`Categoria "${resultado.nomeFinal}" adicionada.`);
-    return null;
+  const aoAdicionarCategoria = async (nome: string): Promise<string | null> => {
+    if (!uid) return 'Sessão expirada.';
+    try {
+      const resultado = await adicionarCategoriaCloud(
+        categoriasItens,
+        nome,
+        uid
+      );
+      if (!resultado.ok) return resultado.erro;
+      setAvisoTemporario(`Categoria "${resultado.nomeFinal}" adicionada.`);
+      return null;
+    } catch (error) {
+      return extrairMensagemErro(error, 'Não foi possível adicionar categoria.');
+    }
   };
 
-  const aoRenomearCategoria = (
+  const aoAdicionarCategoriasPadrao = async () => {
+    if (!uid) return;
+    try {
+      const adicionadas = await adicionarCategoriasPadraoCloud(
+        categoriasItens,
+        uid
+      );
+      if (adicionadas > 0) {
+        setAvisoTemporario(
+          `${adicionadas} categorias padrão da Wepink adicionadas.`
+        );
+      }
+    } catch (error) {
+      setErroSincronizacao(
+        extrairMensagemErro(
+          error,
+          'Não foi possível adicionar as categorias padrão.'
+        )
+      );
+    }
+  };
+
+  const aoRenomearCategoria = async (
+    categoryId: string,
     nomeAntigo: string,
     nomeNovo: string
-  ): string | null => {
-    const resultado = renomearCategoria(
-      categorias,
-      produtos,
-      nomeAntigo,
-      nomeNovo
-    );
-    if (!resultado.ok) return resultado.erro;
-
-    setCategorias(resultado.categorias);
-    setProdutos(resultado.produtos);
-    if (categoriaSelecionada === nomeAntigo) {
-      setCategoriaSelecionada(resultado.nomeFinal);
+  ): Promise<string | null> => {
+    if (!uid) return 'Sessão expirada.';
+    try {
+      const resultado = await renomearCategoriaCloud(
+        categoriasItens,
+        produtos,
+        categoryId,
+        nomeAntigo,
+        nomeNovo,
+        uid
+      );
+      if (!resultado.ok) return resultado.erro;
+      if (categoriaSelecionada === nomeAntigo) {
+        setCategoriaSelecionada(resultado.nomeFinal);
+      }
+      setAvisoTemporario(
+        `Categoria "${nomeAntigo}" renomeada para "${resultado.nomeFinal}".`
+      );
+      return null;
+    } catch (error) {
+      return extrairMensagemErro(error, 'Não foi possível renomear categoria.');
     }
-    setAvisoTemporario(
-      `Categoria "${nomeAntigo}" renomeada para "${resultado.nomeFinal}".`
-    );
-    return null;
   };
 
-  const aoRemoverCategoria = (nome: string): string | null => {
-    const resultado = removerCategoria(categorias, produtos, nome);
-    if (!resultado.ok) return resultado.erro;
-
-    setCategorias(resultado.categorias);
-    if (categoriaSelecionada === nome) {
-      setCategoriaSelecionada('Todas');
+  const aoRemoverCategoria = async (
+    categoryId: string,
+    nome: string
+  ): Promise<string | null> => {
+    try {
+      const resultado = await removerCategoriaCloud(produtos, categoryId, nome);
+      if (!resultado.ok) return resultado.erro;
+      if (categoriaSelecionada === nome) {
+        setCategoriaSelecionada('Todas');
+      }
+      setAvisoTemporario(`Categoria "${nome}" removida.`);
+      return null;
+    } catch (error) {
+      return extrairMensagemErro(error, 'Não foi possível remover categoria.');
     }
-    setAvisoTemporario(`Categoria "${nome}" removida.`);
-    return null;
   };
 
   const aoVerProdutosCategoria = (categoria: CategoriaProduto) => {
@@ -234,16 +591,91 @@ export default function App() {
     setAbaAtiva('estoque');
   };
 
+  const aoConvidarMembro = async (
+    email: string,
+    role: PapelMembro
+  ): Promise<string | null> => {
+    if (!uid) return 'Sessão expirada.';
+    try {
+      const res = await convidarMembroCloud(
+        email,
+        role,
+        uid,
+        membrosEquipe,
+        convitesEquipe
+      );
+      if (!res.ok) return res.erro;
+      setAvisoTemporario(`Convite enviado para ${res.email}.`);
+      return null;
+    } catch (error) {
+      return extrairMensagemErro(error, 'Não foi possível criar o convite.');
+    }
+  };
+
+  const aoAlterarPapelMembro = async (
+    userId: string,
+    novoPapel: PapelMembro
+  ) => {
+    try {
+      await alterarPapelMembroCloud(userId, novoPapel);
+      setAvisoTemporario('Permissão do membro atualizada.');
+    } catch (error) {
+      setErroSincronizacao(
+        extrairMensagemErro(error, 'Não foi possível alterar o papel.')
+      );
+    }
+  };
+
+  const aoRemoverMembro = async (userId: string, nome: string) => {
+    try {
+      await removerMembroCloud(userId);
+      setAvisoTemporario(`Acesso de "${nome}" revogado.`);
+    } catch (error) {
+      setErroSincronizacao(
+        extrairMensagemErro(error, 'Não foi possível remover o membro.')
+      );
+    }
+  };
+
+  const aoCancelarConvite = async (inviteId: string, email: string) => {
+    try {
+      await cancelarConviteCloud(inviteId);
+      setAvisoTemporario(`Convite de ${email} cancelado.`);
+    } catch (error) {
+      setErroSincronizacao(
+        extrairMensagemErro(error, 'Não foi possível cancelar o convite.')
+      );
+    }
+  };
+
   const limparFiltros = () => {
     setTermoBusca('');
     setCategoriaSelecionada('Todas');
     setFiltroDisponibilidade('todos');
   };
 
+  const tituloPagina =
+    abaAtiva === 'estoque'
+      ? 'Controle de Estoque'
+      : abaAtiva === 'categorias'
+        ? 'Categorias de Produtos'
+        : 'Equipe e Acessos';
+
+  const subtituloPagina =
+    abaAtiva === 'estoque'
+      ? 'Sincronizado na nuvem em tempo real para toda a equipe.'
+      : abaAtiva === 'categorias'
+        ? 'Crie ou renomeie categorias compartilhadas. Produtos vinculados atualizam automaticamente.'
+        : 'Gerencie quais contas Google podem visualizar e editar este estoque.';
+
   return (
-    <div id="topo" className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div
+      id="topo"
+      className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100"
+    >
       <Header
         abaAtiva={abaAtiva}
+        ehAdmin={ehAdmin}
         onChangeAba={setAbaAtiva}
         filtroDisponibilidade={filtroDisponibilidade}
         onChangeFiltroDisponibilidade={setFiltroDisponibilidade}
@@ -251,31 +683,31 @@ export default function App() {
       />
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
-        {/* Cabeçalho da área de trabalho com alternador Claro/Escuro */}
+        {/* Cabeçalho da área de trabalho */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-900 sm:text-3xl dark:text-zinc-50">
-              {abaAtiva === 'estoque'
-                ? 'Controle de Estoque'
-                : 'Categorias de Produtos'}
+              {tituloPagina}
             </h1>
             <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-              {abaAtiva === 'estoque'
-                ? 'Acompanhe quantidades, identifique itens em falta e atualize preços em Real (R$).'
-                : 'Adicione novas categorias ou renomeie as existentes. Os produtos vinculados são atualizados automaticamente.'}
+              {subtituloPagina}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <PWAInstallButton
+              onInstalado={() =>
+                setAvisoTemporario('Aplicativo instalado na tela inicial.')
+              }
+            />
+
             <button
               type="button"
               onClick={alternarTema}
               aria-label={
-                tema === 'light'
-                  ? 'Ativar modo escuro'
-                  : 'Ativar modo claro'
+                tema === 'light' ? 'Ativar modo escuro' : 'Ativar modo claro'
               }
-              className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 whitespace-nowrap shrink-0 cursor-pointer dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
               {tema === 'light' ? (
                 <>
@@ -289,12 +721,37 @@ export default function App() {
                 </>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={aoSair}
+              title={usuario.email ?? 'Sair da conta'}
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sair</span>
+            </button>
           </div>
         </div>
 
-        {abaAtiva === 'estoque' ? (
+        {erroSincronizacao && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300"
+          >
+            <span>{erroSincronizacao}</span>
+            <button
+              type="button"
+              onClick={() => setErroSincronizacao(null)}
+              className="underline cursor-pointer shrink-0"
+            >
+              Fechar
+            </button>
+          </div>
+        )}
+
+        {abaAtiva === 'estoque' && (
           <>
-            {/* Painel de KPIs */}
             <KpiStrip
               totalProdutos={kpis.totalProdutos}
               unidadesTotais={kpis.unidadesTotais}
@@ -303,84 +760,108 @@ export default function App() {
               onSelecionarFiltro={setFiltroDisponibilidade}
             />
 
-            {/* Quadro de produtos: busca, filtro por categoria e tabela */}
-            <section aria-label="Lista de produtos" className="space-y-4">
-              <InventoryFilters
-                termoBusca={termoBusca}
-                onChangeTermoBusca={setTermoBusca}
-                categorias={categorias}
-                categoriaSelecionada={categoriaSelecionada}
-                onChangeCategoria={setCategoriaSelecionada}
-                contagemPorCategoria={kpis.contagemPorCategoria}
-                totalGeral={kpis.totalProdutos}
-              />
-
-              <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
-                <span>
-                  Exibindo{' '}
-                  <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
-                    {produtosFiltrados.length}
-                  </strong>{' '}
-                  de{' '}
-                  <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
-                    {kpis.totalProdutos}
-                  </strong>{' '}
-                  produtos
-                </span>
-
-                {(termoBusca !== '' ||
-                  categoriaSelecionada !== 'Todas' ||
-                  filtroDisponibilidade !== 'todos') && (
-                  <button
-                    type="button"
-                    onClick={limparFiltros}
-                    className="font-medium text-[#E11D74] hover:underline cursor-pointer dark:text-[#F43F8E]"
-                  >
-                    Limpar filtros ativos
-                  </button>
-                )}
+            {carregandoDados ? (
+              <div className="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="h-9 w-full max-w-sm animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
+                <div className="h-12 w-full animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
+                <div className="h-12 w-full animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
+                <div className="h-12 w-full animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
               </div>
+            ) : (
+              <section aria-label="Lista de produtos" className="space-y-4">
+                <InventoryFilters
+                  termoBusca={termoBusca}
+                  onChangeTermoBusca={setTermoBusca}
+                  categorias={nomesCategorias}
+                  categoriaSelecionada={categoriaSelecionada}
+                  onChangeCategoria={setCategoriaSelecionada}
+                  contagemPorCategoria={kpis.contagemPorCategoria}
+                  totalGeral={kpis.totalProdutos}
+                />
 
-              <InventoryTable
-                produtos={produtosFiltrados}
-                totalSemFiltro={kpis.totalProdutos}
-                onAjustarEstoque={aoAjustarEstoque}
-                onEditarProduto={abrirModalEditar}
-                onSolicitarExclusao={setProdutoParaExcluir}
-                onLimparFiltros={limparFiltros}
-                onAbrirNovoProduto={abrirModalNovo}
-              />
-            </section>
+                <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>
+                    Exibindo{' '}
+                    <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
+                      {produtosFiltrados.length}
+                    </strong>{' '}
+                    de{' '}
+                    <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
+                      {kpis.totalProdutos}
+                    </strong>{' '}
+                    produtos
+                  </span>
+
+                  {(termoBusca !== '' ||
+                    categoriaSelecionada !== 'Todas' ||
+                    filtroDisponibilidade !== 'todos') && (
+                    <button
+                      type="button"
+                      onClick={limparFiltros}
+                      className="font-medium text-[#E11D74] hover:underline cursor-pointer dark:text-[#F43F8E]"
+                    >
+                      Limpar filtros ativos
+                    </button>
+                  )}
+                </div>
+
+                <InventoryTable
+                  produtos={produtosFiltrados}
+                  totalSemFiltro={kpis.totalProdutos}
+                  onAjustarEstoque={(id, delta) => void aoAjustarEstoque(id, delta)}
+                  onEditarProduto={abrirModalEditar}
+                  onSolicitarExclusao={setProdutoParaExcluir}
+                  onLimparFiltros={limparFiltros}
+                  onAbrirNovoProduto={abrirModalNovo}
+                />
+              </section>
+            )}
           </>
-        ) : (
+        )}
+
+        {abaAtiva === 'categorias' && (
           <CategoriesPanel
-            categorias={categorias}
+            categorias={categoriasItens}
             contagemPorCategoria={kpis.contagemPorCategoria}
             unidadesPorCategoria={kpis.unidadesPorCategoria}
             onAdicionarCategoria={aoAdicionarCategoria}
+            onAdicionarCategoriasPadrao={aoAdicionarCategoriasPadrao}
             onRenomearCategoria={aoRenomearCategoria}
             onRemoverCategoria={aoRemoverCategoria}
             onVerProdutosCategoria={aoVerProdutosCategoria}
           />
         )}
+
+        {abaAtiva === 'equipe' && ehAdmin && uid && (
+          <TeamPanel
+            uidAtual={uid}
+            membros={membrosEquipe}
+            convites={convitesEquipe}
+            onConvidar={aoConvidarMembro}
+            onAlterarPapel={aoAlterarPapelMembro}
+            onRemoverMembro={aoRemoverMembro}
+            onCancelarConvite={aoCancelarConvite}
+          />
+        )}
       </main>
 
-      {/* Modais de ação */}
+      {/* Modais */}
       <ProductFormModal
         aberto={modalAberto}
         produtoEmEdicao={produtoEmEdicao}
-        categorias={categorias}
+        categorias={nomesCategorias}
         onFechar={fecharModal}
-        onSalvar={aoSalvarProduto}
+        onSalvar={(dados) => void aoSalvarProduto(dados)}
       />
 
       <DeleteConfirmModal
         produto={produtoParaExcluir}
         onCancelar={() => setProdutoParaExcluir(null)}
-        onConfirmar={confirmarExclusao}
+        onConfirmar={() => void confirmarExclusao()}
       />
 
-      {/* Aviso discreto de confirmação */}
+      <OfflineIndicator />
+
       {avisoTemporario && (
         <div
           role="status"

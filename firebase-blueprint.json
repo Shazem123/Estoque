@@ -1,0 +1,236 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Produto cadastrado no estoque compartilhado da Wepink.",
+      "type": "object",
+      "properties": {
+        "nome": {
+          "type": "string",
+          "description": "Nome do produto.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "categoria": {
+          "type": "string",
+          "description": "Nome da categoria do produto.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "quantidade": {
+          "type": "integer",
+          "description": "Quantidade atual em estoque (>= 0 e <= 1000000)."
+        },
+        "estoqueMinimo": {
+          "type": "integer",
+          "description": "Limite mínimo para alerta de estoque baixo (>= 0 e <= 1000000)."
+        },
+        "precoCentavos": {
+          "type": "integer",
+          "description": "Preço opcional em centavos de Real (null ou inteiro entre 0 e 1000000000)."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID do membro que cadastrou o produto.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID do último membro que alterou o produto.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização gerado pelo servidor."
+        }
+      },
+      "required": [
+        "nome",
+        "categoria",
+        "quantidade",
+        "estoqueMinimo",
+        "precoCentavos",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Categoria compartilhada de produtos do estoque.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Nome da categoria.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID do membro que criou a categoria.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização gerado pelo servidor."
+        }
+      },
+      "required": ["name", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Registro de papel e acesso de um membro ativo da equipe (sem dados de PII).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID do usuário autenticado no Firebase Auth.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nome de exibição do membro na equipe.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "description": "Papel de acesso do membro na equipe.",
+          "enum": ["admin", "editor"]
+        },
+        "inviteId": {
+          "type": "string",
+          "description": "ID opcional do convite utilizado no ingresso à equipe.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de entrada na equipe gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização gerado pelo servidor."
+        }
+      },
+      "required": ["userId", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "MemberProfile": {
+      "title": "MemberProfile",
+      "description": "Informações privadas (PII) do membro da equipe, isoladas para proprietário e administradores.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID do membro.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "E-mail Google verificado do membro em letras minúsculas.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nome de exibição do membro.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização gerado pelo servidor."
+        }
+      },
+      "required": ["userId", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Convite pendente emitido por um administrador para autorizar um novo membro por e-mail Google.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "E-mail Google convidado em letras minúsculas.",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "description": "Papel concedido ao aceitar o convite.",
+          "enum": ["admin", "editor"]
+        },
+        "invitedBy": {
+          "type": "string",
+          "description": "UID do administrador que criou o convite.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação do convite gerado pelo servidor."
+        }
+      },
+      "required": ["email", "role", "invitedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo compartilhado de produtos do estoque Wepink."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Categorias compartilhadas de produtos."
+    },
+    "/members/{userId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Membros ativos e seus papéis RBAC (admin ou editor)."
+    },
+    "/memberProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/MemberProfile" },
+      "description": "Dados privados (e-mail) dos membros, restritos ao próprio dono ou administradores."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/Invite" },
+      "description": "Convites pendentes emitidos por administradores para novos membros."
+    }
+  }
+}

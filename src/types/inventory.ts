@@ -1,10 +1,13 @@
 /**
- * Tipos e contratos principais do domínio de estoque da Wepink.
- * Separar os tipos em um arquivo próprio ajuda toda a aplicação (UI e serviço local)
- * a "falar a mesma língua", evitando erros de digitação e campos inválidos.
+ * Tipos e contratos principais do domínio de estoque compartilhado da Wepink.
  */
 
 export type CategoriaProduto = string;
+
+export interface CategoriaItem {
+  id: string;
+  name: CategoriaProduto;
+}
 
 export const CATEGORIAS_PADRAO: CategoriaProduto[] = [
   'Perfumaria',
@@ -21,7 +24,7 @@ export interface Produto {
   id: string;
   nome: string;
   categoria: CategoriaProduto;
-  /** Sempre número inteiro >= 0 (regra do MVP proíbe estoque negativo). */
+  /** Sempre número inteiro >= 0 (proíbe estoque negativo). */
   quantidade: number;
   /** Limite definido pelo usuário para sinalizar "Estoque baixo" (inteiro >= 0). */
   estoqueMinimo: number;
@@ -41,8 +44,25 @@ export interface ProdutoInput {
   precoCentavos: number | null;
 }
 
+export type PapelMembro = 'admin' | 'editor';
+
+export interface MembroEquipe {
+  userId: string;
+  displayName: string;
+  email: string;
+  role: PapelMembro;
+  criadoEm: string;
+}
+
+export interface ConviteEquipe {
+  id: string;
+  email: string;
+  role: PapelMembro;
+  criadoEm: string;
+}
+
 export type FiltroDisponibilidade = 'todos' | 'disponiveis' | 'baixo' | 'falta';
 
-export type AbaApp = 'estoque' | 'categorias';
+export type AbaApp = 'estoque' | 'categorias' | 'equipe';
 
 export type TemaApp = 'light' | 'dark';

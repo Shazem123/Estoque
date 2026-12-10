@@ -1,0 +1,27 @@
+# Security Specification — Wepink Estoque Compartilhado (Firestore)
+
+## 1. Data Invariants
+
+1. **Master Membership Gate**: Only verified Google users (`email_verified == true`) who are either the bootstrapped store administrator (`shazemstarve.io@gmail.com`) or listed in `/members/{request.auth.uid}` can read or write `/products` or `/categories`.
+2. **No Self-Privilege Escalation**: Non-admin users can NEVER create `/members/{uid}` with an arbitrary role or without a matching admin-issued `/invites/{inviteId}` document whose `email` matches `request.auth.token.email.lower()` and whose `role` matches `incoming().role`. Only admins can update or delete `/members/{userId}`.
+3. **Atomic Invite Redemption**: A non-admin user may delete `/invites/{inviteId}` ONLY if the invite matches their verified email AND `/members/{request.auth.uid}` exists atomically after the batch (`existsAfter`).
+4. **PII Isolation**: User email addresses are stored exclusively in `/memberProfiles/{userId}` and `/invites/{inviteId}`, never in `/members/{userId}`, and are strictly readable only by the owner (`userId == request.auth.uid`) or an admin.
+5. **Product & Category Integrity**: Product `quantidade` and `estoqueMinimo` are non-negative integers (`0..1000000`), `precoCentavos` is `null` or non-negative integer (`0..1000000000`), strings enforce explicit `minLength`/`maxLength` matching `firebase-blueprint.json`, `createdBy`/`createdAt` are immutable, and timestamps strictly equal `request.time`.
+6. **Path Variable Hardening**: Every single-document operation (`get`, `create`, `update`, `delete`) validates document IDs against `^[a-zA-Z0-9_\-]+$` (max 128 chars).
+
+## 2. The "Dirty Dozen" Adversarial Payloads
+
+| # | Attack Vector | Target Path & Op | Malicious Payload / Condition | Expected Result |
+|---|--------------|------------------|-------------------------------|-----------------|
+| 1 | Unauthenticated Read | `GET /products/prod-1` | `auth == null` | `PERMISSION_DENIED` |
+| 2 | Uninvited User Access | `LIST /products` | Signed-in verified Google user not in `/members` | `PERMISSION_DENIED` |
+| 3 | Unverified Email Spoof | `CREATE /products/prod-1` | `email == 'shazemstarve.io@gmail.com'`, `email_verified == false` | `PERMISSION_DENIED` |
+| 4 | Self-Admin Escalation (Create) | `CREATE /members/attackerUid` | `{ userId: "attackerUid", displayName: "Hack", role: "admin", createdAt: NOW, updatedAt: NOW }` (no valid invite) | `PERMISSION_DENIED` |
+| 5 | Role Escalation (Update) | `UPDATE /members/editorUid` | Editor updates own `role` from `"editor"` to `"admin"` | `PERMISSION_DENIED` |
+| 6 | Shadow / Ghost Field Injection | `CREATE /products/prod-2` | Valid product + `{ isVerified: true, ghostField: "x" }` | `PERMISSION_DENIED` |
+| 7 | Negative Stock Injection | `UPDATE /products/prod-1` | `{ quantidade: -5, updatedBy: uid, updatedAt: NOW }` | `PERMISSION_DENIED` |
+| 8 | Author Spoofing | `CREATE /products/prod-3` | `{ ..., createdBy: "otherUserUid", updatedBy: uid }` | `PERMISSION_DENIED` |
+| 9 | Immutable Field Tampering | `UPDATE /products/prod-1` | Changing `createdBy` or `createdAt` | `PERMISSION_DENIED` |
+| 10 | Client Timestamp Forgery | `CREATE /categories/cat-1` | `{ name: "Kits", createdBy: uid, createdAt: "2020-01-01", updatedAt: NOW }` | `PERMISSION_DENIED` |
+| 11 | PII Leakage across Members | `GET /memberProfiles/otherUid` | Editor reading another member's email profile | `PERMISSION_DENIED` |
+| 12 | ID / String Resource Poisoning | `CREATE /products/bad$id..with*chars` or 10KB `nome` | Invalid doc ID or `nome.size() > 120` | `PERMISSION_DENIED` |

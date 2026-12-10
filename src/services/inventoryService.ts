@@ -403,3 +403,146 @@ export function salvarTema(tema: TemaApp): void {
     // ignora falha de armazenamento
   }
 }
+
+export interface BackupEstoque {
+  versao: number;
+  exportadoEm: string;
+  categorias: CategoriaProduto[];
+  produtos: Produto[];
+}
+
+export type ResultadoAnaliseBackup =
+  | { ok: true; backup: BackupEstoque }
+  | { ok: false; erro: string };
+
+export function gerarBackupJson(
+  produtos: Produto[],
+  categorias: CategoriaProduto[]
+): { conteudo: string; nomeArquivo: string } {
+  const agora = new Date();
+  const payload: BackupEstoque = {
+    versao: 1,
+    exportadoEm: agora.toISOString(),
+    categorias: deduplicarCategorias([
+      ...categorias,
+      ...produtos.map((p) => p.categoria),
+    ]),
+    produtos,
+  };
+
+  const ano = agora.getFullYear();
+  const mes = String(agora.getMonth() + 1).padStart(2, '0');
+  const dia = String(agora.getDate()).padStart(2, '0');
+  const nomeArquivo = `wepink-estoque-backup-${ano}-${mes}-${dia}.json`;
+
+  return {
+    conteudo: JSON.stringify(payload, null, 2),
+    nomeArquivo,
+  };
+}
+
+export function analisarBackupJson(
+  textoBruto: string
+): ResultadoAnaliseBackup {
+  if (!textoBruto || !textoBruto.trim()) {
+    return { ok: false, erro: 'O arquivo selecionado está vazio.' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(textoBruto);
+  } catch {
+    return {
+      ok: false,
+      erro: 'Arquivo inválido. Selecione um arquivo .json exportado por este aplicativo.',
+    };
+  }
+
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      erro: 'Estrutura de backup não reconhecida.',
+    };
+  }
+
+  const dados = parsed as Record<string, unknown>;
+  if (!Array.isArray(dados.produtos)) {
+    return {
+      ok: false,
+      erro: 'O arquivo não contém uma lista válida de produtos.',
+    };
+  }
+
+  const produtosValidos: Produto[] = [];
+  for (const item of dados.produtos) {
+    if (typeof item !== 'object' || item === null) continue;
+    const reg = item as Record<string, unknown>;
+    const nomeLimpo = typeof reg.nome === 'string' ? reg.nome.trim() : '';
+    if (!nomeLimpo) continue;
+
+    produtosValidos.push({
+      id: typeof reg.id === 'string' && reg.id ? reg.id : gerarIdUnico(),
+      nome: nomeLimpo,
+      categoria: validarCategoria(reg.categoria),
+      quantidade: sanitizarQuantidade(Number(reg.quantidade)),
+      estoqueMinimo:
+        reg.estoqueMinimo !== undefined && reg.estoqueMinimo !== null
+          ? sanitizarQuantidade(Number(reg.estoqueMinimo))
+          : ESTOQUE_MINIMO_PADRAO,
+      precoCentavos:
+        reg.precoCentavos === null || reg.precoCentavos === undefined
+          ? null
+          : sanitizarPreco(Number(reg.precoCentavos)),
+      atualizadoEm:
+        typeof reg.atualizadoEm === 'string'
+          ? reg.atualizadoEm
+          : new Date().toISOString(),
+    });
+  }
+
+  if (dados.produtos.length > 0 && produtosValidos.length === 0) {
+    return {
+      ok: false,
+      erro: 'Nenhum produto válido foi encontrado neste arquivo de backup.',
+    };
+  }
+
+  const categoriasRaw = Array.isArray(dados.categorias)
+    ? dados.categorias.filter((c): c is string => typeof c === 'string')
+    : [];
+
+  const categoriasCombinadas = deduplicarCategorias([
+    ...categoriasRaw,
+    ...produtosValidos.map((p) => p.categoria),
+  ]);
+
+  const categoriasFinais =
+    categoriasCombinadas.length > 0
+      ? categoriasCombinadas
+      : [...CATEGORIAS_PADRAO];
+
+  return {
+    ok: true,
+    backup: {
+      versao: typeof dados.versao === 'number' ? dados.versao : 1,
+      exportadoEm:
+        typeof dados.exportadoEm === 'string'
+          ? dados.exportadoEm
+          : new Date().toISOString(),
+      categorias: categoriasFinais,
+      produtos: produtosValidos,
+    },
+  };
+}
+
+export function aplicarBackup(backup: BackupEstoque): {
+  produtos: Produto[];
+  categorias: CategoriaProduto[];
+} {
+  salvarCategorias(backup.categorias);
+  salvarProdutos(backup.produtos);
+  return {
+    produtos: backup.produtos,
+    categorias: backup.categorias,
+  };
+}

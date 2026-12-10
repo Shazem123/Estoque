@@ -3,21 +3,22 @@ import { AbaApp, FiltroDisponibilidade } from '../types/inventory';
 
 interface HeaderProps {
   abaAtiva: AbaApp;
+  ehAdmin: boolean;
   onChangeAba: (aba: AbaApp) => void;
   filtroDisponibilidade: FiltroDisponibilidade;
   onChangeFiltroDisponibilidade: (filtro: FiltroDisponibilidade) => void;
   onAbrirNovoProduto: () => void;
 }
 
-const LINKS_NAVEGACAO: { id: FiltroDisponibilidade; rotulo: string }[] = [
+const LINKS_ESTOQUE: { id: FiltroDisponibilidade; rotulo: string }[] = [
   { id: 'todos', rotulo: 'Todos' },
-  { id: 'disponiveis', rotulo: 'Disponíveis' },
   { id: 'baixo', rotulo: 'Estoque baixo' },
   { id: 'falta', rotulo: 'Em falta' },
 ];
 
 export function Header({
   abaAtiva,
+  ehAdmin,
   onChangeAba,
   filtroDisponibilidade,
   onChangeFiltroDisponibilidade,
@@ -43,12 +44,12 @@ export function Header({
           Wepink Estoque
         </a>
 
-        {/* Zona 2: Links de navegação funcional em linha única */}
+        {/* Zona 2: 4-5 links de navegação funcional em linha única */}
         <nav
           aria-label="Navegação principal"
           className="hidden md:flex items-center gap-6"
         >
-          {LINKS_NAVEGACAO.map((link) => {
+          {LINKS_ESTOQUE.map((link) => {
             const ativo =
               abaAtiva === 'estoque' && filtroDisponibilidade === link.id;
             return (
@@ -95,6 +96,26 @@ export function Header({
               />
             )}
           </button>
+
+          {ehAdmin && (
+            <button
+              type="button"
+              onClick={() => onChangeAba('equipe')}
+              className={`relative py-1 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E11D74] ${
+                abaAtiva === 'equipe'
+                  ? 'text-[#E11D74] dark:text-[#F43F8E]'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+              }`}
+            >
+              Equipe
+              {abaAtiva === 'equipe' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E11D74] dark:bg-[#F43F8E]"
+                />
+              )}
+            </button>
+          )}
         </nav>
 
         {/* Zona 3: Ação primária única */}
@@ -102,7 +123,7 @@ export function Header({
           <button
             type="button"
             onClick={onAbrirNovoProduto}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#E11D74] px-4 py-2 text-sm font-medium text-white transition-colors duration-150 hover:bg-[#BE185D] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:bg-[#F43F8E] dark:text-zinc-950 dark:hover:bg-[#E11D74] dark:hover:text-white"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#E11D74] px-4 py-2 text-sm font-medium text-white transition-colors duration-150 hover:bg-[#BE185D] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:bg-[#F43F8E] dark:text-zinc-950 dark:hover:bg-[#E11D74] dark:hover:text-white"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Novo Produto</span>
@@ -113,9 +134,9 @@ export function Header({
       {/* Navegação mobile compacta */}
       <nav
         aria-label="Navegação rápida no celular"
-        className="flex items-center gap-4 overflow-x-auto border-t border-zinc-100 px-4 py-2 md:hidden dark:border-zinc-900"
+        className="flex items-center gap-3 overflow-x-auto border-t border-zinc-100 px-4 md:hidden dark:border-zinc-900"
       >
-        {LINKS_NAVEGACAO.map((link) => {
+        {LINKS_ESTOQUE.map((link) => {
           const ativo =
             abaAtiva === 'estoque' && filtroDisponibilidade === link.id;
           return (
@@ -123,7 +144,7 @@ export function Header({
               key={link.id}
               type="button"
               onClick={() => selecionarFiltroEstoque(link.id)}
-              className={`text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex min-h-[40px] items-center px-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 ativo
                   ? 'text-[#E11D74] underline decoration-2 underline-offset-4 dark:text-[#F43F8E]'
                   : 'text-zinc-600 dark:text-zinc-400'
@@ -142,7 +163,7 @@ export function Header({
         <button
           type="button"
           onClick={() => onChangeAba('categorias')}
-          className={`text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`inline-flex min-h-[40px] items-center px-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             abaAtiva === 'categorias'
               ? 'text-[#E11D74] underline decoration-2 underline-offset-4 dark:text-[#F43F8E]'
               : 'text-zinc-600 dark:text-zinc-400'
@@ -150,6 +171,20 @@ export function Header({
         >
           Categorias
         </button>
+
+        {ehAdmin && (
+          <button
+            type="button"
+            onClick={() => onChangeAba('equipe')}
+            className={`inline-flex min-h-[40px] items-center px-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              abaAtiva === 'equipe'
+                ? 'text-[#E11D74] underline decoration-2 underline-offset-4 dark:text-[#F43F8E]'
+                : 'text-zinc-600 dark:text-zinc-400'
+            }`}
+          >
+            Equipe
+          </button>
+        )}
       </nav>
     </header>
   );

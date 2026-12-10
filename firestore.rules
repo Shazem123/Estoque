@@ -1,0 +1,376 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email.lower() == 'shazemstarve.io@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (
+          isVerifiedUser()
+          && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+          && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'admin'
+        );
+    }
+
+    function isTeamMember() {
+      return isBootstrappedAdmin()
+        || (
+          isVerifiedUser()
+          && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        );
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap Helpers)
+    // =========================================================================
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'nome',
+          'categoria',
+          'quantidade',
+          'estoqueMinimo',
+          'precoCentavos',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'nome',
+          'categoria',
+          'quantidade',
+          'estoqueMinimo',
+          'precoCentavos',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.nome is string
+        && data.nome.size() >= 2
+        && data.nome.size() <= 120
+        && data.categoria is string
+        && data.categoria.size() >= 2
+        && data.categoria.size() <= 60
+        && data.categoria.lower() != 'todas'
+        && data.quantidade is int
+        && data.quantidade >= 0
+        && data.quantidade <= 1000000
+        && data.estoqueMinimo is int
+        && data.estoqueMinimo >= 0
+        && data.estoqueMinimo <= 1000000
+        && (
+          data.precoCentavos == null
+          || (
+            data.precoCentavos is int
+            && data.precoCentavos >= 0
+            && data.precoCentavos <= 1000000000
+          )
+        )
+        && isValidId(data.createdBy)
+        && isValidId(data.updatedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 60
+        && data.name.lower() != 'todas'
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['userId', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'role', 'inviteId', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.role in ['admin', 'editor']
+        && (!('inviteId' in data) || isValidId(data.inviteId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberProfile(data) {
+      return data.keys().hasAll(['userId', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 160
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['email', 'role', 'invitedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'role', 'invitedBy', 'createdAt'])
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 160
+        && data.role in ['admin', 'editor']
+        && isValidId(data.invitedBy)
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: products (Shared Team Inventory)
+    // =========================================================================
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isTeamMember();
+      allow list: if isTeamMember();
+
+      allow create: if isVerifiedUser()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember();
+
+      allow update: if isVerifiedUser()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isTeamMember()
+        && (
+          // Action: Ajuste rápido de estoque (+1 / -1)
+          incoming().diff(existing()).affectedKeys().hasOnly(['quantidade', 'updatedBy', 'updatedAt'])
+          // Action: Renomear categoria em lote
+          || incoming().diff(existing()).affectedKeys().hasOnly(['categoria', 'updatedBy', 'updatedAt'])
+          // Action: Edição completa do produto
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'nome',
+            'categoria',
+            'quantidade',
+            'estoqueMinimo',
+            'precoCentavos',
+            'updatedBy',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(productId) && isTeamMember();
+    }
+
+    // =========================================================================
+    // Collection: categories (Shared Product Categories)
+    // =========================================================================
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isTeamMember();
+      allow list: if isTeamMember();
+
+      allow create: if isVerifiedUser()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isTeamMember();
+
+      allow update: if isVerifiedUser()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isTeamMember()
+        && (
+          // Action: Renomear categoria
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+        );
+
+      allow delete: if isValidId(categoryId) && isTeamMember();
+    }
+
+    // =========================================================================
+    // Collection: members (RBAC Registry — No PII)
+    // =========================================================================
+
+    match /members/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidMember(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Admin cria ou inicializa membro
+          isAdmin()
+          // Action: Usuário convidado aceita convite válido para seu e-mail verificado
+          || (
+            userId == request.auth.uid
+            && 'inviteId' in incoming()
+            && isValidId(incoming().inviteId)
+            && exists(/databases/$(database)/documents/invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+            && incoming().role == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.role
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidMember(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Admin altera papel ou nome do membro
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt'])
+          )
+          // Action: Próprio membro atualiza apenas seu nome de exibição
+          || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // =========================================================================
+    // Collection: memberProfiles (Private PII Isolation — Owner or Admin Only)
+    // =========================================================================
+
+    match /memberProfiles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidMemberProfile(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            userId == request.auth.uid
+            && incoming().email == request.auth.token.email.lower()
+            && existsAfter(/databases/$(database)/documents/members/$(request.auth.uid))
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidMemberProfile(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && incoming().email == request.auth.token.email.lower()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // =========================================================================
+    // Collection: invites (Admin-Issued Team Invitations)
+    // =========================================================================
+
+    match /invites/{inviteId} {
+      allow get: if isValidId(inviteId)
+        && (
+          isAdmin()
+          || (isVerifiedUser() && existing().email == request.auth.token.email.lower())
+        );
+
+      allow list: if isAdmin()
+        || (isVerifiedUser() && resource.data.email == request.auth.token.email.lower());
+
+      allow create: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidInvite(incoming())
+        && incoming().invitedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+
+      allow update: if false;
+
+      allow delete: if isValidId(inviteId)
+        && (
+          isAdmin()
+          // Atomicity guarantee: invited user can only delete invite in same batch as creating their member record
+          || (
+            isVerifiedUser()
+            && existing().email == request.auth.token.email.lower()
+            && existsAfter(/databases/$(database)/documents/members/$(request.auth.uid))
+          )
+        );
+    }
+  }
+}
