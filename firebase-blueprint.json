@@ -301,6 +301,176 @@
         "batchId",
         "createdAt"
       ]
+    },
+    "FinancialEntry": {
+      "title": "FinancialEntry",
+      "description": "Lançamento financeiro imutável (append-only) gerado ao fechar um pedido/orçamento.",
+      "type": "object",
+      "properties": {
+        "tipo": {
+          "type": "string",
+          "description": "Tipo do lançamento financeiro.",
+          "enum": ["venda"]
+        },
+        "origem": {
+          "type": "string",
+          "description": "Origem do lançamento financeiro.",
+          "enum": ["pedido_whatsapp"]
+        },
+        "clienteNome": {
+          "type": "string",
+          "description": "Nome curto opcional do cliente (sem telefone, e-mail ou endereço).",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "formaPagamento": {
+          "type": "string",
+          "description": "Forma de pagamento combinada na venda.",
+          "enum": ["pix", "dinheiro", "cartao_credito", "cartao_debito", "a_combinar"]
+        },
+        "subtotalCentavos": {
+          "type": "integer",
+          "description": "Soma dos itens antes do desconto em centavos de Real (0..1000000000)."
+        },
+        "descontoCentavos": {
+          "type": "integer",
+          "description": "Desconto aplicado em centavos de Real (0..subtotalCentavos)."
+        },
+        "totalCentavos": {
+          "type": "integer",
+          "description": "Valor líquido final da venda em centavos de Real (subtotalCentavos - descontoCentavos)."
+        },
+        "totalUnidades": {
+          "type": "integer",
+          "description": "Total de unidades vendidas neste pedido (1..1000000)."
+        },
+        "totalItensDistintos": {
+          "type": "integer",
+          "description": "Quantidade de produtos distintos no pedido (1..100)."
+        },
+        "resumoItens": {
+          "type": "string",
+          "description": "Resumo legível dos itens do pedido.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "observacoes": {
+          "type": "string",
+          "description": "Observação opcional do pedido.",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "batchId": {
+          "type": "string",
+          "description": "Identificador do lote que vincula o lançamento financeiro às movimentações de estoque.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "UID do membro da equipe que fechou a venda.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "description": "Nome de exibição do membro que fechou a venda (sem PII/e-mail).",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp exato do fechamento gerado pelo servidor."
+        }
+      },
+      "required": [
+        "tipo",
+        "origem",
+        "clienteNome",
+        "formaPagamento",
+        "subtotalCentavos",
+        "descontoCentavos",
+        "totalCentavos",
+        "totalUnidades",
+        "totalItensDistintos",
+        "resumoItens",
+        "observacoes",
+        "batchId",
+        "actorUid",
+        "actorName",
+        "createdAt"
+      ]
+    },
+    "FinancialEntryItem": {
+      "title": "FinancialEntryItem",
+      "description": "Item individual imutável pertencente a um lançamento financeiro de venda.",
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "description": "ID do lançamento financeiro pai.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "description": "ID do produto vendido.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productName": {
+          "type": "string",
+          "description": "Nome do produto no momento da venda.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "categoria": {
+          "type": "string",
+          "description": "Categoria do produto no momento da venda.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "quantidade": {
+          "type": "integer",
+          "description": "Quantidade vendida deste item (1..1000000)."
+        },
+        "precoUnitarioCentavos": {
+          "type": "integer",
+          "description": "Snapshot do preço unitário em centavos no momento da venda (0..1000000000)."
+        },
+        "subtotalCentavos": {
+          "type": "integer",
+          "description": "Subtotal exato do item em centavos (quantidade * precoUnitarioCentavos)."
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "UID do membro da equipe que registrou a venda.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp exato gerado pelo servidor."
+        }
+      },
+      "required": [
+        "entryId",
+        "productId",
+        "productName",
+        "categoria",
+        "quantidade",
+        "precoUnitarioCentavos",
+        "subtotalCentavos",
+        "actorUid",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -315,6 +485,14 @@
     "/stockMovements/{movementId}": {
       "schema": { "$ref": "#/entities/StockMovement" },
       "description": "Histórico imutável de entradas, saídas, criações, edições e exclusões de produtos."
+    },
+    "/financialEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/FinancialEntry" },
+      "description": "Lançamentos financeiros imutáveis de vendas fechadas pelo gerador de pedidos."
+    },
+    "/financialEntries/{entryId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/FinancialEntryItem" },
+      "description": "Itens detalhados com snapshot de preço de cada venda fechada."
     },
     "/members/{userId}": {
       "schema": { "$ref": "#/entities/Member" },

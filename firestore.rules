@@ -72,6 +72,12 @@ service cloud.firestore {
         );
     }
 
+    function isValidCentavos(val) {
+      return val is int
+        && val >= 0
+        && val <= 1000000000;
+    }
+
     // =========================================================================
     // Validation Blueprints (Anti-Update-Gap Helpers)
     // =========================================================================
@@ -191,6 +197,114 @@ service cloud.firestore {
         && data.actorName.size() >= 1
         && data.actorName.size() <= 100
         && isValidId(data.batchId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFinancialEntry(data) {
+      return data.keys().hasAll([
+          'tipo',
+          'origem',
+          'clienteNome',
+          'formaPagamento',
+          'subtotalCentavos',
+          'descontoCentavos',
+          'totalCentavos',
+          'totalUnidades',
+          'totalItensDistintos',
+          'resumoItens',
+          'observacoes',
+          'batchId',
+          'actorUid',
+          'actorName',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tipo',
+          'origem',
+          'clienteNome',
+          'formaPagamento',
+          'subtotalCentavos',
+          'descontoCentavos',
+          'totalCentavos',
+          'totalUnidades',
+          'totalItensDistintos',
+          'resumoItens',
+          'observacoes',
+          'batchId',
+          'actorUid',
+          'actorName',
+          'createdAt'
+        ])
+        && data.tipo in ['venda']
+        && data.origem in ['pedido_whatsapp']
+        && data.clienteNome is string
+        && data.clienteNome.size() <= 100
+        && data.formaPagamento in ['pix', 'dinheiro', 'cartao_credito', 'cartao_debito', 'a_combinar']
+        && isValidCentavos(data.subtotalCentavos)
+        && isValidCentavos(data.descontoCentavos)
+        && isValidCentavos(data.totalCentavos)
+        && data.descontoCentavos <= data.subtotalCentavos
+        && data.totalCentavos == (data.subtotalCentavos - data.descontoCentavos)
+        && data.totalUnidades is int
+        && data.totalUnidades >= 1
+        && data.totalUnidades <= 1000000
+        && data.totalItensDistintos is int
+        && data.totalItensDistintos >= 1
+        && data.totalItensDistintos <= 100
+        && data.resumoItens is string
+        && data.resumoItens.size() >= 1
+        && data.resumoItens.size() <= 500
+        && data.observacoes is string
+        && data.observacoes.size() <= 240
+        && isValidId(data.batchId)
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorName is string
+        && data.actorName.size() >= 1
+        && data.actorName.size() <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFinancialEntryItem(data, entryId) {
+      return data.keys().hasAll([
+          'entryId',
+          'productId',
+          'productName',
+          'categoria',
+          'quantidade',
+          'precoUnitarioCentavos',
+          'subtotalCentavos',
+          'actorUid',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'entryId',
+          'productId',
+          'productName',
+          'categoria',
+          'quantidade',
+          'precoUnitarioCentavos',
+          'subtotalCentavos',
+          'actorUid',
+          'createdAt'
+        ])
+        && isValidId(data.entryId)
+        && data.entryId == entryId
+        && isValidId(data.productId)
+        && data.productName is string
+        && data.productName.size() >= 2
+        && data.productName.size() <= 120
+        && data.categoria is string
+        && data.categoria.size() >= 2
+        && data.categoria.size() <= 60
+        && data.quantidade is int
+        && data.quantidade >= 1
+        && data.quantidade <= 1000000
+        && isValidCentavos(data.precoUnitarioCentavos)
+        && isValidCentavos(data.subtotalCentavos)
+        && data.subtotalCentavos == (data.quantidade * data.precoUnitarioCentavos)
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
         && data.createdAt is timestamp;
     }
 
@@ -338,6 +452,49 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // Collection: financialEntries (Immutable Append-Only Sales Financial Ledger)
+    // =========================================================================
+
+    match /financialEntries/{entryId} {
+      allow get: if isValidId(entryId) && isTeamMember();
+      allow list: if isTeamMember();
+
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidFinancialEntry(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isTeamMember();
+
+      allow update: if false;
+      allow delete: if false;
+
+      match /items/{itemId} {
+        allow get: if isValidId(entryId)
+          && isValidId(itemId)
+          && isTeamMember()
+          && exists(/databases/$(database)/documents/financialEntries/$(entryId));
+
+        allow list: if isValidId(entryId)
+          && isTeamMember()
+          && exists(/databases/$(database)/documents/financialEntries/$(entryId));
+
+        allow create: if isVerifiedUser()
+          && isValidId(entryId)
+          && isValidId(itemId)
+          && isValidFinancialEntryItem(incoming(), entryId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && isTeamMember()
+          && existsAfter(/databases/$(database)/documents/financialEntries/$(entryId))
+          && existsAfter(/databases/$(database)/documents/products/$(incoming().productId));
+
+        allow update: if false;
+        allow delete: if false;
+      }
     }
 
     // =========================================================================

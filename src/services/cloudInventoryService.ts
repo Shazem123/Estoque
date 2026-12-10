@@ -24,6 +24,11 @@ import {
   CategoriaItem,
   ConviteEquipe,
   ESTOQUE_MINIMO_PADRAO,
+  FecharVendaPedidoInput,
+  FormaPagamento,
+  FORMAS_PAGAMENTO_LABEL,
+  ItemLancamentoFinanceiro,
+  LancamentoFinanceiro,
   MembroEquipe,
   MovimentacaoEstoque,
   PapelMembro,
@@ -36,6 +41,7 @@ import {
   construirResumoAlteracoes,
   temDiferencaProduto,
 } from '../utils/inventoryChanges';
+import { gerarResumoItensPedido } from '../utils/whatsappOrder';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'shazemstarve.io@gmail.com';
 
@@ -45,6 +51,10 @@ const MAX_QUANTIDADE = 1_000_000;
 const MAX_PRECO_CENTAVOS = 1_000_000_000;
 const MAX_DISPLAY_NAME = 100;
 const MAX_EMAIL = 160;
+const MAX_CLIENTE_NOME = 100;
+const MAX_OBSERVACOES = 240;
+const MAX_RESUMO_ITENS = 500;
+const MAX_ITENS_PEDIDO = 100;
 
 function gerarIdSeguro(prefixo: string): string {
   if (
@@ -1076,5 +1086,355 @@ export async function cancelarConviteCloud(inviteId: string): Promise<void> {
     await deleteDoc(doc(db, 'invites', inviteId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `invites/${inviteId}`);
+  }
+}
+
+// =========================================================================
+// Pedidos WhatsApp & Lançamentos Financeiros (Append-Only)
+// =========================================================================
+
+const FORMAS_PAGAMENTO_VALIDAS = new Set<FormaPagamento>([
+  'pix',
+  'dinheiro',
+  'cartao_credito',
+  'cartao_debito',
+  'a_combinar',
+]);
+
+function sanitizarFormaPagamento(valor: unknown): FormaPagamento {
+  if (
+    typeof valor === 'string' &&
+    FORMAS_PAGAMENTO_VALIDAS.has(valor as FormaPagamento)
+  ) {
+    return valor as FormaPagamento;
+  }
+  return 'a_combinar';
+}
+
+export async function fecharVendaPedidoCloud(
+  input: FecharVendaPedidoInput,
+  produtosAtuaisCloud: Produto[],
+  uid: string,
+  actorName: string
+): Promise<{
+  entryId: string;
+  batchId: string;
+  totalCentavos: number;
+  totalUnidades: number;
+}> {
+  if (input.itens.length === 0) {
+    throw new Error('Selecione pelo menos um produto para fechar a venda.');
+  }
+  if (input.itens.length > MAX_ITENS_PEDIDO) {
+    throw new Error(
+      `O pedido suporta no máximo ${MAX_ITENS_PEDIDO} itens distintos por lançamento.`
+    );
+  }
+
+  const mapaCloud = new Map(produtosAtuaisCloud.map((p) => [p.id, p]));
+  const nomeAtor = normalizarTexto(actorName, MAX_DISPLAY_NAME) || 'Membro';
+  const clienteNome = normalizarTexto(input.clienteNome, MAX_CLIENTE_NOME);
+  const observacoes = normalizarTexto(input.observacoes, MAX_OBSERVACOES);
+  const formaPagamento = sanitizarFormaPagamento(input.formaPagamento);
+
+  interface ItemPreparado {
+    atualCloud: Produto;
+    quantidade: number;
+    novaQuantidade: number;
+    precoUnitarioCentavos: number;
+    subtotalCentavos: number;
+  }
+
+  const itensPreparados: ItemPreparado[] = [];
+  const idsVistos = new Set<string>();
+  let subtotalPedidoCentavos = 0;
+  let totalUnidades = 0;
+
+  for (const item of input.itens) {
+    if (idsVistos.has(item.productId)) {
+      throw new Error('Produto duplicado detectado no pedido.');
+    }
+    idsVistos.add(item.productId);
+
+    const atualCloud = mapaCloud.get(item.productId);
+    if (!atualCloud) {
+      throw new Error(
+        'Um dos produtos selecionados não existe mais no estoque.'
+      );
+    }
+
+    const quantidade = sanitizarQuantidade(item.quantidade);
+    if (quantidade < 1) {
+      throw new Error(
+        `Informe uma quantidade válida para "${atualCloud.nome}".`
+      );
+    }
+    if (quantidade > atualCloud.quantidade) {
+      throw new Error(
+        `Estoque insuficiente para "${atualCloud.nome}": disponível ${atualCloud.quantidade}, solicitado ${quantidade}.`
+      );
+    }
+
+    const precoUnitarioCentavos = sanitizarPreco(item.precoUnitarioCentavos);
+    if (precoUnitarioCentavos === null) {
+      throw new Error(
+        `Informe um preço unitário válido para "${atualCloud.nome}".`
+      );
+    }
+
+    const subtotalItem = quantidade * precoUnitarioCentavos;
+    if (!Number.isSafeInteger(subtotalItem) || subtotalItem > MAX_PRECO_CENTAVOS) {
+      throw new Error(
+        `Subtotal excede o limite suportado para "${atualCloud.nome}".`
+      );
+    }
+
+    subtotalPedidoCentavos += subtotalItem;
+    totalUnidades += quantidade;
+
+    itensPreparados.push({
+      atualCloud,
+      quantidade,
+      novaQuantidade: atualCloud.quantidade - quantidade,
+      precoUnitarioCentavos,
+      subtotalCentavos: subtotalItem,
+    });
+  }
+
+  if (
+    !Number.isSafeInteger(subtotalPedidoCentavos) ||
+    subtotalPedidoCentavos > MAX_PRECO_CENTAVOS
+  ) {
+    throw new Error('O valor total do pedido excede o limite permitido.');
+  }
+
+  const descontoLimpo =
+    Number.isFinite(input.descontoCentavos) && input.descontoCentavos > 0
+      ? Math.round(input.descontoCentavos)
+      : 0;
+  const descontoCentavos = Math.min(descontoLimpo, subtotalPedidoCentavos);
+  const totalCentavos = subtotalPedidoCentavos - descontoCentavos;
+
+  const entryId = gerarIdSeguro('fin');
+  const batchId = gerarIdSeguro('venda');
+  const resumoItens = gerarResumoItensPedido(
+    itensPreparados.map((item) => ({
+      productName: normalizarTexto(item.atualCloud.nome, MAX_NOME_PRODUTO),
+      quantidade: item.quantidade,
+    }))
+  ).slice(0, MAX_RESUMO_ITENS);
+
+  const partesResumoMov = ['Venda via Pedido WhatsApp'];
+  if (clienteNome) {
+    partesResumoMov.push(`Cliente: ${clienteNome}`);
+  }
+  partesResumoMov.push(FORMAS_PAGAMENTO_LABEL[formaPagamento]);
+  partesResumoMov.push(`Total: ${formatarReal(totalCentavos)}`);
+  const resumoMovimentacao = partesResumoMov.join(' · ').slice(0, 240);
+
+  // Máximo de 6 itens por lote para manter leituras de regras (existsAfter)
+  // bem abaixo do limite de 20 leituras por writeBatch no Firestore.
+  const TAMANHO_LOTE = 6;
+
+  try {
+    for (let i = 0; i < itensPreparados.length; i += TAMANHO_LOTE) {
+      const chunk = itensPreparados.slice(i, i + TAMANHO_LOTE);
+      const batch = writeBatch(db);
+
+      if (i === 0) {
+        batch.set(doc(db, 'financialEntries', entryId), {
+          tipo: 'venda',
+          origem: 'pedido_whatsapp',
+          clienteNome,
+          formaPagamento,
+          subtotalCentavos: subtotalPedidoCentavos,
+          descontoCentavos,
+          totalCentavos,
+          totalUnidades,
+          totalItensDistintos: itensPreparados.length,
+          resumoItens,
+          observacoes,
+          batchId,
+          actorUid: uid,
+          actorName: nomeAtor,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      for (const item of chunk) {
+        const movId = gerarIdSeguro('mov');
+        const itemId = gerarIdSeguro('item');
+        const nomeSanitizado = normalizarTexto(
+          item.atualCloud.nome,
+          MAX_NOME_PRODUTO
+        );
+        const categoriaSanitizada = normalizarTexto(
+          item.atualCloud.categoria,
+          MAX_NOME_CATEGORIA
+        );
+
+        // 1. Baixa no estoque do produto
+        batch.update(doc(db, 'products', item.atualCloud.id), {
+          quantidade: item.novaQuantidade,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+
+        // 2. Registro de saída no histórico de movimentações
+        batch.set(doc(db, 'stockMovements', movId), {
+          productId: item.atualCloud.id,
+          productName: nomeSanitizado,
+          categoria: categoriaSanitizada,
+          tipo: 'saida',
+          quantidadeAnterior: item.atualCloud.quantidade,
+          quantidadeNova: item.novaQuantidade,
+          delta: -item.quantidade,
+          resumoAlteracoes: resumoMovimentacao,
+          actorUid: uid,
+          actorName: nomeAtor,
+          batchId,
+          createdAt: serverTimestamp(),
+        });
+
+        // 3. Item detalhado da venda com snapshot de preço
+        batch.set(doc(db, 'financialEntries', entryId, 'items', itemId), {
+          entryId,
+          productId: item.atualCloud.id,
+          productName: nomeSanitizado,
+          categoria: categoriaSanitizada,
+          quantidade: item.quantidade,
+          precoUnitarioCentavos: item.precoUnitarioCentavos,
+          subtotalCentavos: item.subtotalCentavos,
+          actorUid: uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+    }
+
+    return {
+      entryId,
+      batchId,
+      totalCentavos,
+      totalUnidades,
+    };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `financialEntries/${entryId}`
+    );
+  }
+}
+
+export function assinarLancamentosFinanceirosCloud(
+  limiteRegistros: number,
+  onData: (lancamentos: LancamentoFinanceiro[], temMais: boolean) => void,
+  onError: (error: Error) => void
+): () => void {
+  const limiteSeguro = Math.max(20, Math.min(500, Math.floor(limiteRegistros)));
+  const q = query(
+    collection(db, 'financialEntries'),
+    orderBy('createdAt', 'desc'),
+    limit(limiteSeguro + 1)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const temMais = snapshot.docs.length > limiteSeguro;
+      const docsVisiveis = temMais
+        ? snapshot.docs.slice(0, limiteSeguro)
+        : snapshot.docs;
+
+      const lista: LancamentoFinanceiro[] = docsVisiveis.map((docSnap) => {
+        const d = docSnap.data();
+        const subtotalCentavos = sanitizarPreco(Number(d.subtotalCentavos)) ?? 0;
+        const descontoCentavos = sanitizarPreco(Number(d.descontoCentavos)) ?? 0;
+        const totalCentavos =
+          sanitizarPreco(Number(d.totalCentavos)) ??
+          Math.max(0, subtotalCentavos - descontoCentavos);
+
+        return {
+          id: docSnap.id,
+          tipo: 'venda',
+          origem: 'pedido_whatsapp',
+          clienteNome: typeof d.clienteNome === 'string' ? d.clienteNome : '',
+          formaPagamento: sanitizarFormaPagamento(d.formaPagamento),
+          subtotalCentavos,
+          descontoCentavos,
+          totalCentavos,
+          totalUnidades: Math.max(1, sanitizarQuantidade(Number(d.totalUnidades))),
+          totalItensDistintos: Math.max(
+            1,
+            Math.min(MAX_ITENS_PEDIDO, sanitizarQuantidade(Number(d.totalItensDistintos)))
+          ),
+          resumoItens:
+            typeof d.resumoItens === 'string' && d.resumoItens.trim() !== ''
+              ? d.resumoItens
+              : 'Pedido de venda',
+          observacoes: typeof d.observacoes === 'string' ? d.observacoes : '',
+          batchId: typeof d.batchId === 'string' ? d.batchId : '',
+          actorUid: typeof d.actorUid === 'string' ? d.actorUid : '',
+          actorName:
+            typeof d.actorName === 'string' && d.actorName.trim() !== ''
+              ? d.actorName
+              : 'Membro',
+          criadoEm: timestampParaIso(d.createdAt),
+        };
+      });
+
+      lista.sort((a, b) => {
+        const cmpTempo = b.criadoEm.localeCompare(a.criadoEm);
+        if (cmpTempo !== 0) return cmpTempo;
+        return b.id.localeCompare(a.id);
+      });
+
+      onData(lista, temMais);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'financialEntries');
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function carregarItensLancamentoCloud(
+  entryId: string
+): Promise<ItemLancamentoFinanceiro[]> {
+  const path = `financialEntries/${entryId}/items`;
+  try {
+    const q = query(collection(db, 'financialEntries', entryId, 'items'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => {
+        const d = docSnap.data();
+        const quantidade = Math.max(1, sanitizarQuantidade(Number(d.quantidade)));
+        const precoUnitarioCentavos =
+          sanitizarPreco(Number(d.precoUnitarioCentavos)) ?? 0;
+        const subtotalCentavos =
+          sanitizarPreco(Number(d.subtotalCentavos)) ??
+          quantidade * precoUnitarioCentavos;
+
+        return {
+          id: docSnap.id,
+          entryId: typeof d.entryId === 'string' ? d.entryId : entryId,
+          productId: typeof d.productId === 'string' ? d.productId : '',
+          productName:
+            typeof d.productName === 'string' ? d.productName : 'Produto',
+          categoria: typeof d.categoria === 'string' ? d.categoria : 'Geral',
+          quantidade,
+          precoUnitarioCentavos,
+          subtotalCentavos,
+          criadoEm: timestampParaIso(d.createdAt),
+        };
+      })
+      .sort((a, b) => a.productName.localeCompare(b.productName, 'pt-BR'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { ClipboardList, LogOut, Moon, Sun } from 'lucide-react';
+import { ClipboardList, LogOut, MessageSquareText, Moon, Sun } from 'lucide-react';
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { CategoriesPanel } from './components/CategoriesPanel';
 import { Header } from './components/Header';
@@ -23,13 +23,16 @@ import {
   alterarPapelMembroCloud,
   assinarCategoriasCloud,
   assinarEquipeAdmin,
+  assinarLancamentosFinanceirosCloud,
   assinarMovimentacoesCloud,
   assinarProdutosCloud,
   atualizarCategoriaCloud,
   cancelarConviteCloud,
+  carregarItensLancamentoCloud,
   confirmarAlteracoesPendentesCloud,
   convidarMembroCloud,
   criarProdutoCloud,
+  fecharVendaPedidoCloud,
   obterNomeExibicaoUsuario,
   removerCategoriaCloud,
   removerMembroCloud,
@@ -42,14 +45,18 @@ import {
   CategoriaItem,
   CategoriaProduto,
   ConviteEquipe,
+  FecharVendaPedidoInput,
   FiltroDisponibilidade,
+  LancamentoFinanceiro,
   MembroEquipe,
   MovimentacaoEstoque,
   PapelMembro,
   Produto,
   ProdutoInput,
+  SubAbaLista,
   TemaApp,
 } from './types/inventory';
+import { formatarReal } from './utils/currency';
 import {
   calcularResumoPendencias,
   produtoParaInput,
@@ -72,6 +79,7 @@ function extrairMensagemErro(error: unknown, fallback: string): string {
 }
 
 const LIMITE_INICIAL_HISTORICO = 250;
+const LIMITE_INICIAL_FINANCEIRO = 150;
 
 export default function App() {
   const [tema, setTema] = useState<TemaApp>(() => carregarTema());
@@ -107,6 +115,16 @@ export default function App() {
     LIMITE_INICIAL_HISTORICO
   );
 
+  // Lançamentos financeiros de vendas fechadas (assinado sob demanda em Vendas lançadas)
+  const [lancamentosFinanceiros, setLancamentosFinanceiros] = useState<
+    LancamentoFinanceiro[]
+  >([]);
+  const [carregandoFinanceiro, setCarregandoFinanceiro] = useState(false);
+  const [temMaisFinanceiro, setTemMaisFinanceiro] = useState(false);
+  const [limiteFinanceiro, setLimiteFinanceiro] = useState(
+    LIMITE_INICIAL_FINANCEIRO
+  );
+
   // Estado de alterações pendentes antes de confirmar e salvar
   const [pendencias, setPendencias] = useState<
     Record<string, AlteracaoPendente>
@@ -119,6 +137,7 @@ export default function App() {
 
   // Estado da interface
   const [abaAtiva, setAbaAtiva] = useState<AbaApp>('estoque');
+  const [subAbaLista, setSubAbaLista] = useState<SubAbaLista>('pedido');
   const [termoBusca, setTermoBusca] = useState('');
   const [categoriaSelecionada, setCategoriaSelecionada] = useState<
     CategoriaProduto | 'Todas'
@@ -189,10 +208,12 @@ export default function App() {
         setMembrosEquipe([]);
         setConvitesEquipe([]);
         setMovimentacoes([]);
+        setLancamentosFinanceiros([]);
         setPendencias({});
         setModalRevisaoAberto(false);
         setConvitePendente(null);
         setAbaAtiva('estoque');
+        setSubAbaLista('pedido');
       }
     });
     return unsubscribe;
@@ -276,6 +297,32 @@ export default function App() {
 
     return unsubMovimentacoes;
   }, [autorizado, abaAtiva, limiteHistorico]);
+
+  // Assina lançamentos financeiros apenas quando a sub-aba Vendas lançadas está ativa
+  useEffect(() => {
+    if (!autorizado || abaAtiva !== 'lista' || subAbaLista !== 'vendas') return;
+
+    setCarregandoFinanceiro(true);
+    const unsubFinanceiro = assinarLancamentosFinanceirosCloud(
+      limiteFinanceiro,
+      (lista, temMais) => {
+        setLancamentosFinanceiros(lista);
+        setTemMaisFinanceiro(temMais);
+        setCarregandoFinanceiro(false);
+      },
+      (err) => {
+        setErroSincronizacao(
+          extrairMensagemErro(
+            err,
+            'Erro ao carregar os lançamentos financeiros de vendas.'
+          )
+        );
+        setCarregandoFinanceiro(false);
+      }
+    );
+
+    return unsubFinanceiro;
+  }, [autorizado, abaAtiva, subAbaLista, limiteFinanceiro]);
 
   // Assina membros e convites apenas para administradores
   useEffect(() => {
@@ -938,11 +985,36 @@ export default function App() {
     setFiltroDisponibilidade('todos');
   };
 
+  const aoFecharVendaPedido = async (
+    input: FecharVendaPedidoInput
+  ): Promise<{ totalCentavos: number; totalUnidades: number }> => {
+    if (!uid) {
+      throw new Error('Sessão expirada. Faça login novamente.');
+    }
+    const resultado = await fecharVendaPedidoCloud(
+      input,
+      produtos,
+      uid,
+      nomeAtor
+    );
+    setAvisoTemporario(
+      `Venda de ${formatarReal(resultado.totalCentavos)} lançada no financeiro e baixada do estoque.`
+    );
+    return {
+      totalCentavos: resultado.totalCentavos,
+      totalUnidades: resultado.totalUnidades,
+    };
+  };
+
   const tituloPagina =
     abaAtiva === 'estoque'
       ? 'Controle de Estoque'
       : abaAtiva === 'lista'
-        ? 'Lista de Estoque para Cópia'
+        ? subAbaLista === 'pedido'
+          ? 'Pedido / Orçamento WhatsApp'
+          : subAbaLista === 'vendas'
+            ? 'Vendas Lançadas'
+            : 'Lista de Estoque para Cópia'
         : abaAtiva === 'historico'
           ? 'Histórico de Movimentações'
           : abaAtiva === 'categorias'
@@ -953,7 +1025,11 @@ export default function App() {
     abaAtiva === 'estoque'
       ? 'Ajuste quantidades, edite ou exclua itens e confirme tudo no resumo antes de salvar na nuvem.'
       : abaAtiva === 'lista'
-        ? 'Lista automática separada por categorias com nome exato, disponibilidade e categoria pronta para copiar e colar.'
+        ? subAbaLista === 'pedido'
+          ? 'Selecione produtos e quantidades para montar a mensagem pronta com total e dar baixa automática ao fechar a venda.'
+          : subAbaLista === 'vendas'
+            ? 'Acompanhe os lançamentos financeiros das vendas fechadas com baixa automática no estoque.'
+            : 'Lista automática separada por categorias com nome exato, disponibilidade e categoria pronta para copiar e colar.'
         : abaAtiva === 'historico'
           ? 'Acompanhe entradas, saídas e alterações com data e hora exatas, além dos produtos que mais saem.'
           : abaAtiva === 'categorias'
@@ -994,14 +1070,37 @@ export default function App() {
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {abaAtiva === 'estoque' && (
-              <button
-                type="button"
-                onClick={() => setAbaAtiva('lista')}
-                className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:border-[#E11D74] hover:text-[#E11D74] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-[#F43F8E] dark:hover:text-[#F43F8E]"
-              >
-                <ClipboardList className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Exportar lista</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubAbaLista('pedido');
+                    setAbaAtiva('lista');
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-medium text-emerald-800 transition-colors hover:border-emerald-400 hover:bg-emerald-100/70 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:border-emerald-700 dark:hover:bg-emerald-950/70"
+                >
+                  <MessageSquareText
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Pedido WhatsApp</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubAbaLista('lista');
+                    setAbaAtiva('lista');
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:border-[#E11D74] hover:text-[#E11D74] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-[#F43F8E] dark:hover:text-[#F43F8E]"
+                >
+                  <ClipboardList
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Exportar lista</span>
+                </button>
+              </>
             )}
 
             <PWAInstallButton
@@ -1133,11 +1232,28 @@ export default function App() {
 
         {abaAtiva === 'lista' && (
           <StockListExportPanel
-            produtos={produtosAtivosParaLista}
+            subAba={subAbaLista}
+            onChangeSubAba={setSubAbaLista}
+            produtosLista={produtosAtivosParaLista}
+            produtosCloud={produtos}
             temAlteracoesPendentes={temPendencias}
+            onAbrirRevisaoPendencias={() => {
+              setErroSalvamentoPendencias(null);
+              setModalRevisaoAberto(true);
+            }}
+            onFecharVenda={aoFecharVendaPedido}
+            lancamentosFinanceiros={lancamentosFinanceiros}
+            carregandoFinanceiro={carregandoFinanceiro}
+            temMaisFinanceiro={temMaisFinanceiro}
+            onCarregarMaisFinanceiro={() =>
+              setLimiteFinanceiro((atual) => Math.min(500, atual + 150))
+            }
+            onCarregarItensLancamento={carregarItensLancamentoCloud}
             onVoltar={() => setAbaAtiva('estoque')}
-            onCopiado={() =>
-              setAvisoTemporario('Lista copiada para a área de transferência.')
+            onCopiado={(msg) =>
+              setAvisoTemporario(
+                msg ?? 'Texto copiado para a área de transferência.'
+              )
             }
           />
         )}
