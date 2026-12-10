@@ -81,6 +81,24 @@ export function Header({
 
           <button
             type="button"
+            onClick={() => onChangeAba('historico')}
+            className={`relative py-1 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E11D74] ${
+              abaAtiva === 'historico'
+                ? 'text-[#E11D74] dark:text-[#F43F8E]'
+                : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+            }`}
+          >
+            Histórico
+            {abaAtiva === 'historico' && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-0 -bottom-[15px] h-0.5 bg-[#E11D74] dark:bg-[#F43F8E]"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => onChangeAba('categorias')}
             className={`relative py-1 text-sm font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E11D74] ${
               abaAtiva === 'categorias'
@@ -159,6 +177,18 @@ export function Header({
           aria-hidden="true"
           className="h-3.5 w-px shrink-0 bg-zinc-200 dark:bg-zinc-800"
         />
+
+        <button
+          type="button"
+          onClick={() => onChangeAba('historico')}
+          className={`inline-flex min-h-[40px] items-center px-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            abaAtiva === 'historico'
+              ? 'text-[#E11D74] underline decoration-2 underline-offset-4 dark:text-[#F43F8E]'
+              : 'text-zinc-600 dark:text-zinc-400'
+          }`}
+        >
+          Histórico
+        </button>
 
         <button
           type="button"

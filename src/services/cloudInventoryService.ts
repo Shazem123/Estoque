@@ -8,6 +8,7 @@ import {
   increment,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -18,15 +19,23 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
+  AlteracaoPendente,
   CATEGORIAS_PADRAO,
   CategoriaItem,
   ConviteEquipe,
   ESTOQUE_MINIMO_PADRAO,
   MembroEquipe,
+  MovimentacaoEstoque,
   PapelMembro,
   Produto,
   ProdutoInput,
+  TipoMovimentacao,
 } from '../types/inventory';
+import { formatarReal } from '../utils/currency';
+import {
+  construirResumoAlteracoes,
+  temDiferencaProduto,
+} from '../utils/inventoryChanges';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'shazemstarve.io@gmail.com';
 
@@ -59,6 +68,17 @@ function sanitizarPreco(centavos: number | null): number | null {
 
 function normalizarTexto(valor: string, maxLen: number): string {
   return valor.trim().replace(/\s+/g, ' ').slice(0, maxLen);
+}
+
+export function obterNomeExibicaoUsuario(
+  user: Pick<User, 'displayName' | 'email'> | null
+): string {
+  const nomeDireto = normalizarTexto(user?.displayName ?? '', MAX_DISPLAY_NAME);
+  if (nomeDireto.length >= 1) return nomeDireto;
+
+  const localEmail = (user?.email ?? '').split('@')[0] ?? '';
+  const nomeFallback = normalizarTexto(localEmail, MAX_DISPLAY_NAME);
+  return nomeFallback.length >= 1 ? nomeFallback : 'Membro';
 }
 
 function timestampParaIso(valor: unknown): string {
@@ -277,11 +297,18 @@ export function assinarCategoriasCloud(
 
 export async function criarProdutoCloud(
   input: ProdutoInput,
-  uid: string
+  uid: string,
+  actorName: string
 ): Promise<void> {
   const id = gerarIdSeguro('prod');
+  const movId = gerarIdSeguro('mov');
+  const batchId = gerarIdSeguro('lote');
   const nome = normalizarTexto(input.nome, MAX_NOME_PRODUTO);
   const categoria = normalizarTexto(input.categoria, MAX_NOME_CATEGORIA);
+  const quantidade = sanitizarQuantidade(input.quantidade);
+  const estoqueMinimo = sanitizarQuantidade(input.estoqueMinimo);
+  const precoCentavos = sanitizarPreco(input.precoCentavos);
+  const nomeAtor = normalizarTexto(actorName, MAX_DISPLAY_NAME) || 'Membro';
 
   if (nome.length < 2) {
     throw new Error('O nome do produto precisa ter pelo menos 2 caracteres.');
@@ -290,21 +317,300 @@ export async function criarProdutoCloud(
     throw new Error('Selecione uma categoria válida para o produto.');
   }
 
+  const resumoInicial =
+    precoCentavos !== null
+      ? `Cadastro inicial · Preço: ${formatarReal(precoCentavos)} · Mín.: ${estoqueMinimo}`
+      : `Cadastro inicial · Mín.: ${estoqueMinimo}`;
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'products', id), {
+    nome,
+    categoria,
+    quantidade,
+    estoqueMinimo,
+    precoCentavos,
+    createdBy: uid,
+    updatedBy: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'stockMovements', movId), {
+    productId: id,
+    productName: nome,
+    categoria,
+    tipo: 'criacao',
+    quantidadeAnterior: 0,
+    quantidadeNova: quantidade,
+    delta: quantidade,
+    resumoAlteracoes: resumoInicial.slice(0, 240),
+    actorUid: uid,
+    actorName: nomeAtor,
+    batchId,
+    createdAt: serverTimestamp(),
+  });
+
   try {
-    await setDoc(doc(db, 'products', id), {
-      nome,
-      categoria,
-      quantidade: sanitizarQuantidade(input.quantidade),
-      estoqueMinimo: sanitizarQuantidade(input.estoqueMinimo),
-      precoCentavos: sanitizarPreco(input.precoCentavos),
-      createdBy: uid,
-      updatedBy: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `products/${id}`);
   }
+}
+
+export async function confirmarAlteracoesPendentesCloud(
+  alteracoes: AlteracaoPendente[],
+  produtosAtuaisCloud: Produto[],
+  uid: string,
+  actorName: string
+): Promise<{ totalSalvas: number; totalIgnoradas: number }> {
+  const nomeAtor = normalizarTexto(actorName, MAX_DISPLAY_NAME) || 'Membro';
+  const batchId = gerarIdSeguro('lote');
+  const mapaCloud = new Map(produtosAtuaisCloud.map((p) => [p.id, p]));
+
+  type OperacaoPreparada =
+    | {
+        kind: 'delete';
+        atualCloud: Produto;
+      }
+    | {
+        kind: 'update';
+        atualCloud: Produto;
+        novoSanitizado: ProdutoInput;
+        somenteQuantidade: boolean;
+        tipoMovimento: TipoMovimentacao;
+        delta: number;
+        resumoAlteracoes: string;
+      };
+
+  const operacoes: OperacaoPreparada[] = [];
+  let totalIgnoradas = 0;
+
+  for (const alt of alteracoes) {
+    const atualCloud = mapaCloud.get(alt.productId);
+    if (!atualCloud) {
+      totalIgnoradas += 1;
+      continue;
+    }
+
+    if (alt.tipo === 'delete') {
+      operacoes.push({
+        kind: 'delete',
+        atualCloud,
+      });
+      continue;
+    }
+
+    const nome = normalizarTexto(alt.novo.nome, MAX_NOME_PRODUTO);
+    const categoria = normalizarTexto(alt.novo.categoria, MAX_NOME_CATEGORIA);
+    const quantidade = sanitizarQuantidade(alt.novo.quantidade);
+    const estoqueMinimo = sanitizarQuantidade(alt.novo.estoqueMinimo);
+    const precoCentavos = sanitizarPreco(alt.novo.precoCentavos);
+
+    if (nome.length < 2) {
+      throw new Error(
+        `O nome do produto "${atualCloud.nome}" precisa ter pelo menos 2 caracteres.`
+      );
+    }
+    if (categoria.length < 2 || categoria.toLowerCase() === 'todas') {
+      throw new Error(
+        `Selecione uma categoria válida para o produto "${nome}".`
+      );
+    }
+
+    const novoSanitizado: ProdutoInput = {
+      nome,
+      categoria,
+      quantidade,
+      estoqueMinimo,
+      precoCentavos,
+    };
+
+    if (!temDiferencaProduto(atualCloud, novoSanitizado)) {
+      totalIgnoradas += 1;
+      continue;
+    }
+
+    const delta = quantidade - atualCloud.quantidade;
+    const resumoAlteracoes = construirResumoAlteracoes(
+      atualCloud,
+      novoSanitizado
+    );
+    const somenteQuantidade = resumoAlteracoes === '';
+    const tipoMovimento: TipoMovimentacao =
+      delta > 0 ? 'entrada' : delta < 0 ? 'saida' : 'edicao';
+
+    operacoes.push({
+      kind: 'update',
+      atualCloud,
+      novoSanitizado,
+      somenteQuantidade,
+      tipoMovimento,
+      delta,
+      resumoAlteracoes,
+    });
+  }
+
+  if (operacoes.length === 0) {
+    return { totalSalvas: 0, totalIgnoradas };
+  }
+
+  // Máximo de 6 itens por writeBatch para manter as verificações atômicas de regras
+  // (exists / existsAfter) bem abaixo do limite de 20 leituras por lote no Firestore.
+  const TAMANHO_LOTE = 6;
+
+  try {
+    for (let i = 0; i < operacoes.length; i += TAMANHO_LOTE) {
+      const chunk = operacoes.slice(i, i + TAMANHO_LOTE);
+      const batch = writeBatch(db);
+
+      for (const op of chunk) {
+        const movId = gerarIdSeguro('mov');
+
+        if (op.kind === 'delete') {
+          batch.delete(doc(db, 'products', op.atualCloud.id));
+          batch.set(doc(db, 'stockMovements', movId), {
+            productId: op.atualCloud.id,
+            productName: normalizarTexto(op.atualCloud.nome, MAX_NOME_PRODUTO),
+            categoria: normalizarTexto(
+              op.atualCloud.categoria,
+              MAX_NOME_CATEGORIA
+            ),
+            tipo: 'exclusao',
+            quantidadeAnterior: op.atualCloud.quantidade,
+            quantidadeNova: 0,
+            delta: -op.atualCloud.quantidade,
+            resumoAlteracoes: 'Produto excluído do catálogo',
+            actorUid: uid,
+            actorName: nomeAtor,
+            batchId,
+            createdAt: serverTimestamp(),
+          });
+        } else {
+          if (op.somenteQuantidade) {
+            batch.update(doc(db, 'products', op.atualCloud.id), {
+              quantidade: op.novoSanitizado.quantidade,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.update(doc(db, 'products', op.atualCloud.id), {
+              nome: op.novoSanitizado.nome,
+              categoria: op.novoSanitizado.categoria,
+              quantidade: op.novoSanitizado.quantidade,
+              estoqueMinimo: op.novoSanitizado.estoqueMinimo,
+              precoCentavos: op.novoSanitizado.precoCentavos,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          batch.set(doc(db, 'stockMovements', movId), {
+            productId: op.atualCloud.id,
+            productName: op.novoSanitizado.nome,
+            categoria: op.novoSanitizado.categoria,
+            tipo: op.tipoMovimento,
+            quantidadeAnterior: op.atualCloud.quantidade,
+            quantidadeNova: op.novoSanitizado.quantidade,
+            delta: op.delta,
+            resumoAlteracoes: op.resumoAlteracoes.slice(0, 240),
+            actorUid: uid,
+            actorName: nomeAtor,
+            batchId,
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+
+      await batch.commit();
+    }
+
+    return {
+      totalSalvas: operacoes.length,
+      totalIgnoradas,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'stockMovements');
+  }
+}
+
+export function assinarMovimentacoesCloud(
+  limiteRegistros: number,
+  onData: (movimentacoes: MovimentacaoEstoque[], temMais: boolean) => void,
+  onError: (error: Error) => void
+): () => void {
+  const limiteSeguro = Math.max(20, Math.min(1000, Math.floor(limiteRegistros)));
+  const q = query(
+    collection(db, 'stockMovements'),
+    orderBy('createdAt', 'desc'),
+    limit(limiteSeguro + 1)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const temMais = snapshot.docs.length > limiteSeguro;
+      const docsVisiveis = temMais
+        ? snapshot.docs.slice(0, limiteSeguro)
+        : snapshot.docs;
+
+      const lista: MovimentacaoEstoque[] = docsVisiveis.map((docSnap) => {
+        const d = docSnap.data();
+        const tipoBruto = d.tipo;
+        const tipo: TipoMovimentacao =
+          tipoBruto === 'entrada' ||
+          tipoBruto === 'saida' ||
+          tipoBruto === 'criacao' ||
+          tipoBruto === 'edicao' ||
+          tipoBruto === 'exclusao'
+            ? tipoBruto
+            : 'edicao';
+
+        const quantidadeAnterior = sanitizarQuantidade(
+          Number(d.quantidadeAnterior)
+        );
+        const quantidadeNova = sanitizarQuantidade(Number(d.quantidadeNova));
+        const delta = Number.isFinite(Number(d.delta))
+          ? Math.trunc(Number(d.delta))
+          : quantidadeNova - quantidadeAnterior;
+
+        return {
+          id: docSnap.id,
+          productId: typeof d.productId === 'string' ? d.productId : '',
+          productName:
+            typeof d.productName === 'string' ? d.productName : 'Produto',
+          categoria: typeof d.categoria === 'string' ? d.categoria : 'Geral',
+          tipo,
+          quantidadeAnterior,
+          quantidadeNova,
+          delta,
+          resumoAlteracoes:
+            typeof d.resumoAlteracoes === 'string' ? d.resumoAlteracoes : '',
+          actorUid: typeof d.actorUid === 'string' ? d.actorUid : '',
+          actorName:
+            typeof d.actorName === 'string' && d.actorName.trim() !== ''
+              ? d.actorName
+              : 'Membro',
+          batchId: typeof d.batchId === 'string' ? d.batchId : '',
+          criadoEm: timestampParaIso(d.createdAt),
+        };
+      });
+
+      // Desempate determinístico quando múltiplos itens foram salvos no mesmo instante
+      lista.sort((a, b) => {
+        const cmpTempo = b.criadoEm.localeCompare(a.criadoEm);
+        if (cmpTempo !== 0) return cmpTempo;
+        return b.id.localeCompare(a.id);
+      });
+
+      onData(lista, temMais);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'stockMovements');
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
 }
 
 export async function atualizarProdutoCloud(

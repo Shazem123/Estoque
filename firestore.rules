@@ -132,6 +132,68 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStockMovement(data) {
+      return data.keys().hasAll([
+          'productId',
+          'productName',
+          'categoria',
+          'tipo',
+          'quantidadeAnterior',
+          'quantidadeNova',
+          'delta',
+          'resumoAlteracoes',
+          'actorUid',
+          'actorName',
+          'batchId',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'productId',
+          'productName',
+          'categoria',
+          'tipo',
+          'quantidadeAnterior',
+          'quantidadeNova',
+          'delta',
+          'resumoAlteracoes',
+          'actorUid',
+          'actorName',
+          'batchId',
+          'createdAt'
+        ])
+        && isValidId(data.productId)
+        && data.productName is string
+        && data.productName.size() >= 2
+        && data.productName.size() <= 120
+        && data.categoria is string
+        && data.categoria.size() >= 2
+        && data.categoria.size() <= 60
+        && data.tipo in ['entrada', 'saida', 'criacao', 'edicao', 'exclusao']
+        && data.quantidadeAnterior is int
+        && data.quantidadeAnterior >= 0
+        && data.quantidadeAnterior <= 1000000
+        && data.quantidadeNova is int
+        && data.quantidadeNova >= 0
+        && data.quantidadeNova <= 1000000
+        && data.delta is int
+        && data.delta >= -1000000
+        && data.delta <= 1000000
+        && data.delta == (data.quantidadeNova - data.quantidadeAnterior)
+        && (data.tipo != 'entrada' || data.delta > 0)
+        && (data.tipo != 'saida' || data.delta < 0)
+        && (data.tipo != 'criacao' || data.quantidadeAnterior == 0)
+        && (data.tipo != 'exclusao' || data.quantidadeNova == 0)
+        && data.resumoAlteracoes is string
+        && data.resumoAlteracoes.size() <= 240
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && data.actorName is string
+        && data.actorName.size() >= 1
+        && data.actorName.size() <= 100
+        && isValidId(data.batchId)
+        && data.createdAt is timestamp;
+    }
+
     function isValidMember(data) {
       return data.keys().hasAll(['userId', 'displayName', 'role', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['userId', 'displayName', 'role', 'inviteId', 'createdAt', 'updatedAt'])
@@ -196,7 +258,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && isTeamMember()
         && (
-          // Action: Ajuste rápido de estoque (+1 / -1)
+          // Action: Ajuste rápido ou em lote de estoque
           incoming().diff(existing()).affectedKeys().hasOnly(['quantidade', 'updatedBy', 'updatedAt'])
           // Action: Renomear categoria em lote
           || incoming().diff(existing()).affectedKeys().hasOnly(['categoria', 'updatedBy', 'updatedAt'])
@@ -246,6 +308,36 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(categoryId) && isTeamMember();
+    }
+
+    // =========================================================================
+    // Collection: stockMovements (Immutable Append-Only Audit Ledger)
+    // =========================================================================
+
+    match /stockMovements/{movementId} {
+      allow get: if isValidId(movementId) && isTeamMember();
+      allow list: if isTeamMember();
+
+      allow create: if isVerifiedUser()
+        && isValidId(movementId)
+        && isValidStockMovement(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isTeamMember()
+        && (
+          (
+            incoming().tipo == 'exclusao'
+            && exists(/databases/$(database)/documents/products/$(incoming().productId))
+            && !existsAfter(/databases/$(database)/documents/products/$(incoming().productId))
+          )
+          || (
+            incoming().tipo != 'exclusao'
+            && existsAfter(/databases/$(database)/documents/products/$(incoming().productId))
+          )
+        );
+
+      allow update: if false;
+      allow delete: if false;
     }
 
     // =========================================================================

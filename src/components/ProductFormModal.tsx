@@ -433,7 +433,9 @@ export function ProductFormModal({
           </div>
 
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Itens entre 1 e o estoque mínimo aparecem como Estoque baixo. Preço aceito apenas em Real (R$) com centavos.
+            {produtoEmEdicao
+              ? 'As edições ficam pendentes para revisão no resumo antes de salvar na nuvem.'
+              : 'Itens entre 1 e o estoque mínimo aparecem como Estoque baixo. Preço aceito apenas em Real (R$) com centavos.'}
           </p>
 
           {erro && (
@@ -457,7 +459,7 @@ export function ProductFormModal({
               type="submit"
               className="rounded-lg bg-[#E11D74] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#BE185D] cursor-pointer dark:bg-[#F43F8E] dark:text-zinc-950 dark:hover:bg-[#E11D74] dark:hover:text-white"
             >
-              {produtoEmEdicao ? 'Salvar alterações' : 'Adicionar produto'}
+              {produtoEmEdicao ? 'Aplicar alteração' : 'Adicionar produto'}
             </button>
           </div>
         </form>

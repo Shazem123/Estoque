@@ -65,6 +65,48 @@ export interface ConviteEquipe {
 
 export type FiltroDisponibilidade = 'todos' | 'disponiveis' | 'baixo' | 'falta';
 
-export type AbaApp = 'estoque' | 'categorias' | 'equipe';
+export type AbaApp = 'estoque' | 'historico' | 'categorias' | 'equipe' | 'lista';
 
 export type TemaApp = 'light' | 'dark';
+
+export type TipoMovimentacao =
+  | 'entrada'
+  | 'saida'
+  | 'criacao'
+  | 'edicao'
+  | 'exclusao';
+
+export interface MovimentacaoEstoque {
+  id: string;
+  productId: string;
+  productName: string;
+  categoria: CategoriaProduto;
+  tipo: TipoMovimentacao;
+  quantidadeAnterior: number;
+  quantidadeNova: number;
+  delta: number;
+  resumoAlteracoes: string;
+  actorUid: string;
+  actorName: string;
+  batchId: string;
+  criadoEm: string;
+}
+
+export type PeriodoHistorico = 'hoje' | '7d' | '30d' | 'tudo';
+
+export type FiltroTipoHistorico = 'todas' | 'saida' | 'entrada' | 'outros';
+
+export type AlteracaoPendente =
+  | {
+      tipo: 'update';
+      productId: string;
+      /** Snapshot do produto na nuvem no momento em que o rascunho foi iniciado. */
+      base: Produto;
+      /** Novo estado desejado pelo usuário antes de confirmar. */
+      novo: ProdutoInput;
+    }
+  | {
+      tipo: 'delete';
+      productId: string;
+      base: Produto;
+    };

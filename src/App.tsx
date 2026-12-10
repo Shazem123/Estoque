@@ -1,50 +1,60 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { LogOut, Moon, Sun } from 'lucide-react';
+import { ClipboardList, LogOut, Moon, Sun } from 'lucide-react';
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { CategoriesPanel } from './components/CategoriesPanel';
-import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { Header } from './components/Header';
+import { HistoryPanel } from './components/HistoryPanel';
 import { InventoryFilters } from './components/InventoryFilters';
 import { InventoryTable } from './components/InventoryTable';
 import { KpiStrip } from './components/KpiStrip';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PendingChangesBar } from './components/PendingChangesBar';
+import { PendingChangesModal } from './components/PendingChangesModal';
 import { ProductFormModal } from './components/ProductFormModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { StockListExportPanel } from './components/StockListExportPanel';
 import { TeamPanel } from './components/TeamPanel';
 import { auth, googleProvider } from './firebase';
 import {
   aceitarConviteEquipe,
   adicionarCategoriaCloud,
   adicionarCategoriasPadraoCloud,
-  ajustarQuantidadeCloud,
   alterarPapelMembroCloud,
   assinarCategoriasCloud,
   assinarEquipeAdmin,
+  assinarMovimentacoesCloud,
   assinarProdutosCloud,
   atualizarCategoriaCloud,
-  atualizarProdutoCloud,
   cancelarConviteCloud,
+  confirmarAlteracoesPendentesCloud,
   convidarMembroCloud,
   criarProdutoCloud,
+  obterNomeExibicaoUsuario,
   removerCategoriaCloud,
   removerMembroCloud,
-  removerProdutoCloud,
   verificarOuAtivarAcesso,
 } from './services/cloudInventoryService';
 import { carregarTema, salvarTema } from './services/inventoryService';
 import {
   AbaApp,
+  AlteracaoPendente,
   CategoriaItem,
   CategoriaProduto,
   ConviteEquipe,
   FiltroDisponibilidade,
   MembroEquipe,
+  MovimentacaoEstoque,
   PapelMembro,
   Produto,
   ProdutoInput,
   TemaApp,
 } from './types/inventory';
+import {
+  calcularResumoPendencias,
+  produtoParaInput,
+  temDiferencaProduto,
+} from './utils/inventoryChanges';
 
 function extrairMensagemErro(error: unknown, fallback: string): string {
   if (!(error instanceof Error)) return fallback;
@@ -60,6 +70,8 @@ function extrairMensagemErro(error: unknown, fallback: string): string {
   }
   return fallback;
 }
+
+const LIMITE_INICIAL_HISTORICO = 250;
 
 export default function App() {
   const [tema, setTema] = useState<TemaApp>(() => carregarTema());
@@ -87,6 +99,24 @@ export default function App() {
     null
   );
 
+  // Histórico de movimentações (assinado sob demanda quando a aba Histórico está ativa)
+  const [movimentacoes, setMovimentacoes] = useState<MovimentacaoEstoque[]>([]);
+  const [carregandoHistorico, setCarregandoHistorico] = useState(false);
+  const [temMaisHistorico, setTemMaisHistorico] = useState(false);
+  const [limiteHistorico, setLimiteHistorico] = useState(
+    LIMITE_INICIAL_HISTORICO
+  );
+
+  // Estado de alterações pendentes antes de confirmar e salvar
+  const [pendencias, setPendencias] = useState<
+    Record<string, AlteracaoPendente>
+  >({});
+  const [modalRevisaoAberto, setModalRevisaoAberto] = useState(false);
+  const [salvandoPendencias, setSalvandoPendencias] = useState(false);
+  const [erroSalvamentoPendencias, setErroSalvamentoPendencias] = useState<
+    string | null
+  >(null);
+
   // Estado da interface
   const [abaAtiva, setAbaAtiva] = useState<AbaApp>('estoque');
   const [termoBusca, setTermoBusca] = useState('');
@@ -98,9 +128,6 @@ export default function App() {
 
   const [modalAberto, setModalAberto] = useState(false);
   const [produtoEmEdicao, setProdutoEmEdicao] = useState<Produto | null>(null);
-  const [produtoParaExcluir, setProdutoParaExcluir] = useState<Produto | null>(
-    null
-  );
   const [avisoTemporario, setAvisoTemporario] = useState<string | null>(null);
 
   // Sincroniza tema claro/escuro
@@ -161,6 +188,9 @@ export default function App() {
         setCategoriasItens([]);
         setMembrosEquipe([]);
         setConvitesEquipe([]);
+        setMovimentacoes([]);
+        setPendencias({});
+        setModalRevisaoAberto(false);
         setConvitePendente(null);
         setAbaAtiva('estoque');
       }
@@ -170,6 +200,7 @@ export default function App() {
 
   // Assina produtos e categorias em tempo real apenas quando autenticado e autorizado
   const uid = usuario?.uid ?? null;
+  const nomeAtor = useMemo(() => obterNomeExibicaoUsuario(usuario), [usuario]);
   const autorizado = authReady && Boolean(uid) && statusAcesso === 'authorized';
   const ehAdmin = autorizado && papel === 'admin';
 
@@ -220,6 +251,32 @@ export default function App() {
     };
   }, [autorizado]);
 
+  // Assina histórico de movimentações apenas quando a aba Histórico está ativa (economia de cota)
+  useEffect(() => {
+    if (!autorizado || abaAtiva !== 'historico') return;
+
+    setCarregandoHistorico(true);
+    const unsubMovimentacoes = assinarMovimentacoesCloud(
+      limiteHistorico,
+      (lista, temMais) => {
+        setMovimentacoes(lista);
+        setTemMaisHistorico(temMais);
+        setCarregandoHistorico(false);
+      },
+      (err) => {
+        setErroSincronizacao(
+          extrairMensagemErro(
+            err,
+            'Erro ao carregar o histórico de movimentações.'
+          )
+        );
+        setCarregandoHistorico(false);
+      }
+    );
+
+    return unsubMovimentacoes;
+  }, [autorizado, abaAtiva, limiteHistorico]);
+
   // Assina membros e convites apenas para administradores
   useEffect(() => {
     if (!ehAdmin) {
@@ -246,23 +303,93 @@ export default function App() {
     return unsubEquipe;
   }, [ehAdmin, abaAtiva]);
 
+  // Mapa rápido dos produtos salvos na nuvem
+  const mapaProdutosCloud = useMemo(
+    () => new Map(produtos.map((p) => [p.id, p])),
+    [produtos]
+  );
+
+  // Remove automaticamente pendências cujos produtos já não existem na nuvem
+  useEffect(() => {
+    setPendencias((atual) => {
+      const chaves = Object.keys(atual);
+      if (chaves.length === 0) return atual;
+
+      let alterou = false;
+      const proximo: Record<string, AlteracaoPendente> = {};
+      for (const id of chaves) {
+        if (mapaProdutosCloud.has(id)) {
+          proximo[id] = atual[id];
+        } else {
+          alterou = true;
+        }
+      }
+      return alterou ? proximo : atual;
+    });
+  }, [mapaProdutosCloud]);
+
+  // Resumo consolidado das alterações pendentes
+  const resumoPendencias = useMemo(
+    () => calcularResumoPendencias(pendencias, mapaProdutosCloud),
+    [pendencias, mapaProdutosCloud]
+  );
+
+  // Avisa antes de sair/recarregar a página se houver alterações pendentes não salvas
+  useEffect(() => {
+    if (resumoPendencias.totalItens === 0) return;
+
+    const aoSairPagina = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', aoSairPagina);
+    return () => window.removeEventListener('beforeunload', aoSairPagina);
+  }, [resumoPendencias.totalItens]);
+
+  // Produtos projetados com as edições e ajustes pendentes refletidos na visualização
+  const produtosProjetados = useMemo<Produto[]>(() => {
+    return produtos.map((prod) => {
+      const pend = pendencias[prod.id];
+      if (!pend || pend.tipo === 'delete') return prod;
+      return {
+        ...prod,
+        nome: pend.novo.nome,
+        categoria: pend.novo.categoria,
+        quantidade: pend.novo.quantidade,
+        estoqueMinimo: pend.novo.estoqueMinimo,
+        precoCentavos: pend.novo.precoCentavos,
+      };
+    });
+  }, [produtos, pendencias]);
+
+  // Produtos ativos (excluindo itens marcados para exclusão pendente) para exportação em lista
+  const produtosAtivosParaLista = useMemo(
+    () =>
+      produtosProjetados.filter((item) => pendencias[item.id]?.tipo !== 'delete'),
+    [produtosProjetados, pendencias]
+  );
+
   // Lista combinada de nomes de categorias para filtros e formulário
   const nomesCategorias = useMemo(() => {
     const conjunto = new Set<string>(categoriasItens.map((c) => c.name));
-    for (const prod of produtos) {
+    for (const prod of produtosProjetados) {
       if (prod.categoria) conjunto.add(prod.categoria);
     }
     return Array.from(conjunto).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [categoriasItens, produtos]);
+  }, [categoriasItens, produtosProjetados]);
 
-  // KPIs derivados diretamente dos produtos sincronizados
+  // KPIs derivados do estado projetado (desconsiderando itens marcados para exclusão)
   const kpis = useMemo(() => {
+    let totalProdutos = 0;
     let unidadesTotais = 0;
     let produtosEmFalta = 0;
     const contagemPorCategoria: Record<string, number> = {};
     const unidadesPorCategoria: Record<string, number> = {};
 
-    for (const item of produtos) {
+    for (const item of produtosProjetados) {
+      if (pendencias[item.id]?.tipo === 'delete') continue;
+      totalProdutos += 1;
       unidadesTotais += item.quantidade;
       if (item.quantidade === 0) {
         produtosEmFalta += 1;
@@ -274,19 +401,21 @@ export default function App() {
     }
 
     return {
-      totalProdutos: produtos.length,
+      totalProdutos,
       unidadesTotais,
       produtosEmFalta,
       contagemPorCategoria,
       unidadesPorCategoria,
     };
-  }, [produtos]);
+  }, [produtosProjetados, pendencias]);
 
   // Lista filtrada
   const produtosFiltrados = useMemo(() => {
     const buscaNormalizada = termoBusca.trim().toLowerCase();
 
-    return produtos.filter((produto) => {
+    return produtosProjetados.filter((produto) => {
+      const marcadoExclusao = pendencias[produto.id]?.tipo === 'delete';
+
       if (
         categoriaSelecionada !== 'Todas' &&
         produto.categoria !== categoriaSelecionada
@@ -294,16 +423,24 @@ export default function App() {
         return false;
       }
 
-      if (filtroDisponibilidade === 'disponiveis' && produto.quantidade === 0) {
-        return false;
-      }
-      if (
-        filtroDisponibilidade === 'baixo' &&
-        (produto.quantidade === 0 || produto.quantidade > produto.estoqueMinimo)
-      ) {
-        return false;
-      }
-      if (filtroDisponibilidade === 'falta' && produto.quantidade !== 0) {
+      if (!marcadoExclusao) {
+        if (
+          filtroDisponibilidade === 'disponiveis' &&
+          produto.quantidade === 0
+        ) {
+          return false;
+        }
+        if (
+          filtroDisponibilidade === 'baixo' &&
+          (produto.quantidade === 0 ||
+            produto.quantidade > produto.estoqueMinimo)
+        ) {
+          return false;
+        }
+        if (filtroDisponibilidade === 'falta' && produto.quantidade !== 0) {
+          return false;
+        }
+      } else if (filtroDisponibilidade !== 'todos') {
         return false;
       }
 
@@ -317,7 +454,13 @@ export default function App() {
 
       return true;
     });
-  }, [produtos, termoBusca, categoriaSelecionada, filtroDisponibilidade]);
+  }, [
+    produtosProjetados,
+    pendencias,
+    termoBusca,
+    categoriaSelecionada,
+    filtroDisponibilidade,
+  ]);
 
   const alternarTema = () => {
     setTema((atual) => (atual === 'light' ? 'dark' : 'light'));
@@ -450,8 +593,40 @@ export default function App() {
 
   const aoSalvarProduto = async (dados: ProdutoInput) => {
     if (!uid) return;
+
+    // Edição de produto existente fica pendente no rascunho para revisão antes de salvar
+    if (produtoEmEdicao) {
+      const atualCloud = mapaProdutosCloud.get(produtoEmEdicao.id);
+      if (!atualCloud) {
+        fecharModal();
+        return;
+      }
+
+      setPendencias((atual) => {
+        const proximo = { ...atual };
+        if (!temDiferencaProduto(atualCloud, dados)) {
+          delete proximo[atualCloud.id];
+          return proximo;
+        }
+        const existente = atual[atualCloud.id];
+        proximo[atualCloud.id] = {
+          tipo: 'update',
+          productId: atualCloud.id,
+          base: existente?.base ?? atualCloud,
+          novo: dados,
+        };
+        return proximo;
+      });
+
+      fecharModal();
+      setAvisoTemporario(
+        `Alterações de "${dados.nome}" adicionadas à revisão.`
+      );
+      return;
+    }
+
+    // Criação de novo produto grava imediatamente e já registra no histórico
     try {
-      // Se a categoria ainda não existir no Firestore (ex.: primeiro produto criado do zero), registra automaticamente
       const jaExisteCategoria = categoriasItens.some(
         (c) => c.name.toLowerCase() === dados.categoria.toLowerCase()
       );
@@ -459,13 +634,8 @@ export default function App() {
         await adicionarCategoriaCloud(categoriasItens, dados.categoria, uid);
       }
 
-      if (produtoEmEdicao) {
-        await atualizarProdutoCloud(produtoEmEdicao.id, dados, uid);
-        setAvisoTemporario(`"${dados.nome}" atualizado na nuvem.`);
-      } else {
-        await criarProdutoCloud(dados, uid);
-        setAvisoTemporario(`"${dados.nome}" adicionado ao estoque.`);
-      }
+      await criarProdutoCloud(dados, uid, nomeAtor);
+      setAvisoTemporario(`"${dados.nome}" adicionado ao estoque.`);
       fecharModal();
     } catch (error) {
       setErroSincronizacao(
@@ -474,30 +644,132 @@ export default function App() {
     }
   };
 
-  const aoAjustarEstoque = async (id: string, delta: number) => {
-    if (!uid) return;
-    const alvo = produtos.find((p) => p.id === id);
-    if (!alvo) return;
-    try {
-      await ajustarQuantidadeCloud(alvo, delta, uid);
-    } catch (error) {
-      setErroSincronizacao(
-        extrairMensagemErro(error, 'Não foi possível atualizar a quantidade.')
+  const aoAjustarEstoque = (id: string, delta: number) => {
+    const atualCloud = mapaProdutosCloud.get(id);
+    if (!atualCloud) return;
+
+    setPendencias((atual) => {
+      const existente = atual[id];
+      if (existente?.tipo === 'delete') return atual;
+
+      const estadoAtual = existente?.novo ?? produtoParaInput(atualCloud);
+      const novaQtd = Math.max(
+        0,
+        Math.min(1_000_000, estadoAtual.quantidade + Math.trunc(delta))
       );
-    }
+
+      if (novaQtd === estadoAtual.quantidade) return atual;
+
+      const proximoInput: ProdutoInput = {
+        ...estadoAtual,
+        quantidade: novaQtd,
+      };
+
+      const proximoMapa = { ...atual };
+      if (!temDiferencaProduto(atualCloud, proximoInput)) {
+        delete proximoMapa[id];
+      } else {
+        proximoMapa[id] = {
+          tipo: 'update',
+          productId: id,
+          base: existente?.base ?? atualCloud,
+          novo: proximoInput,
+        };
+      }
+      return proximoMapa;
+    });
   };
 
-  const confirmarExclusao = async () => {
-    if (!produtoParaExcluir) return;
-    const { id, nome } = produtoParaExcluir;
-    setProdutoParaExcluir(null);
+  const aoSolicitarExclusao = (produto: Produto) => {
+    const atualCloud = mapaProdutosCloud.get(produto.id);
+    if (!atualCloud) return;
+
+    setPendencias((atual) => ({
+      ...atual,
+      [atualCloud.id]: {
+        tipo: 'delete',
+        productId: atualCloud.id,
+        base: atual[atualCloud.id]?.base ?? atualCloud,
+      },
+    }));
+
+    setAvisoTemporario(
+      `"${atualCloud.nome}" marcado para exclusão. Revise e salve para confirmar.`
+    );
+  };
+
+  const aoDesfazerPendencia = (productId: string) => {
+    setPendencias((atual) => {
+      if (!(productId in atual)) return atual;
+      const proximo = { ...atual };
+      delete proximo[productId];
+      return proximo;
+    });
+  };
+
+  const aoDescartarTodasPendencias = () => {
+    setPendencias({});
+    setErroSalvamentoPendencias(null);
+    setModalRevisaoAberto(false);
+    setAvisoTemporario('Alterações pendentes descartadas.');
+  };
+
+  const aoConfirmarSalvarPendencias = async () => {
+    if (!uid || salvandoPendencias) return;
+    const listaPendencias = Object.values(pendencias);
+    if (listaPendencias.length === 0) return;
+
+    setSalvandoPendencias(true);
+    setErroSalvamentoPendencias(null);
+
     try {
-      await removerProdutoCloud(id);
-      setAvisoTemporario(`"${nome}" removido do estoque.`);
-    } catch (error) {
-      setErroSincronizacao(
-        extrairMensagemErro(error, 'Não foi possível remover o produto.')
+      // Garante que qualquer categoria nova digitada em edições esteja registrada
+      const categoriasConhecidas = new Set(
+        categoriasItens.map((c) => c.name.toLowerCase())
       );
+      for (const pend of listaPendencias) {
+        if (pend.tipo !== 'update') continue;
+        const catLower = pend.novo.categoria.trim().toLowerCase();
+        if (catLower && !categoriasConhecidas.has(catLower)) {
+          await adicionarCategoriaCloud(
+            categoriasItens,
+            pend.novo.categoria,
+            uid
+          );
+          categoriasConhecidas.add(catLower);
+        }
+      }
+
+      const resultado = await confirmarAlteracoesPendentesCloud(
+        listaPendencias,
+        produtos,
+        uid,
+        nomeAtor
+      );
+
+      setPendencias({});
+      setModalRevisaoAberto(false);
+
+      if (resultado.totalSalvas > 0) {
+        setAvisoTemporario(
+          `${resultado.totalSalvas} ${
+            resultado.totalSalvas === 1
+              ? 'alteração salva e registrada'
+              : 'alterações salvas e registradas'
+          } no histórico.`
+        );
+      } else {
+        setAvisoTemporario('Nenhuma alteração efetiva precisou ser salva.');
+      }
+    } catch (error) {
+      setErroSalvamentoPendencias(
+        extrairMensagemErro(
+          error,
+          'Não foi possível salvar as alterações no estoque. Tente novamente.'
+        )
+      );
+    } finally {
+      setSalvandoPendencias(false);
     }
   };
 
@@ -669,16 +941,26 @@ export default function App() {
   const tituloPagina =
     abaAtiva === 'estoque'
       ? 'Controle de Estoque'
-      : abaAtiva === 'categorias'
-        ? 'Categorias de Produtos'
-        : 'Equipe e Acessos';
+      : abaAtiva === 'lista'
+        ? 'Lista de Estoque para Cópia'
+        : abaAtiva === 'historico'
+          ? 'Histórico de Movimentações'
+          : abaAtiva === 'categorias'
+            ? 'Categorias de Produtos'
+            : 'Equipe e Acessos';
 
   const subtituloPagina =
     abaAtiva === 'estoque'
-      ? 'Sincronizado na nuvem em tempo real para toda a equipe.'
-      : abaAtiva === 'categorias'
-        ? 'Crie categorias, defina um preço padrão em Real e mantenha os produtos sincronizados.'
-        : 'Gerencie quais contas Google podem visualizar e editar este estoque.';
+      ? 'Ajuste quantidades, edite ou exclua itens e confirme tudo no resumo antes de salvar na nuvem.'
+      : abaAtiva === 'lista'
+        ? 'Lista automática separada por categorias com nome exato, disponibilidade e categoria pronta para copiar e colar.'
+        : abaAtiva === 'historico'
+          ? 'Acompanhe entradas, saídas e alterações com data e hora exatas, além dos produtos que mais saem.'
+          : abaAtiva === 'categorias'
+            ? 'Crie categorias, defina um preço padrão em Real e mantenha os produtos sincronizados.'
+            : 'Gerencie quais contas Google podem visualizar e editar este estoque.';
+
+  const temPendencias = resumoPendencias.totalItens > 0;
 
   return (
     <div
@@ -694,7 +976,11 @@ export default function App() {
         onAbrirNovoProduto={abrirModalNovo}
       />
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <main
+        className={`mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 ${
+          temPendencias ? 'pb-24 sm:pb-24' : ''
+        }`}
+      >
         {/* Cabeçalho da área de trabalho */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -707,6 +993,17 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {abaAtiva === 'estoque' && (
+              <button
+                type="button"
+                onClick={() => setAbaAtiva('lista')}
+                className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:border-[#E11D74] hover:text-[#E11D74] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-[#F43F8E] dark:hover:text-[#F43F8E]"
+              >
+                <ClipboardList className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Exportar lista</span>
+              </button>
+            )}
+
             <PWAInstallButton
               onInstalado={() =>
                 setAvisoTemporario('Aplicativo instalado na tela inicial.')
@@ -799,7 +1096,7 @@ export default function App() {
                     </strong>{' '}
                     de{' '}
                     <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
-                      {kpis.totalProdutos}
+                      {produtos.length}
                     </strong>{' '}
                     produtos
                   </span>
@@ -819,16 +1116,42 @@ export default function App() {
 
                 <InventoryTable
                   produtos={produtosFiltrados}
-                  totalSemFiltro={kpis.totalProdutos}
-                  onAjustarEstoque={(id, delta) => void aoAjustarEstoque(id, delta)}
+                  totalSemFiltro={produtos.length}
+                  pendencias={pendencias}
+                  mapaProdutosCloud={mapaProdutosCloud}
+                  onAjustarEstoque={aoAjustarEstoque}
                   onEditarProduto={abrirModalEditar}
-                  onSolicitarExclusao={setProdutoParaExcluir}
+                  onSolicitarExclusao={aoSolicitarExclusao}
+                  onDesfazerPendencia={aoDesfazerPendencia}
                   onLimparFiltros={limparFiltros}
                   onAbrirNovoProduto={abrirModalNovo}
                 />
               </section>
             )}
           </>
+        )}
+
+        {abaAtiva === 'lista' && (
+          <StockListExportPanel
+            produtos={produtosAtivosParaLista}
+            temAlteracoesPendentes={temPendencias}
+            onVoltar={() => setAbaAtiva('estoque')}
+            onCopiado={() =>
+              setAvisoTemporario('Lista copiada para a área de transferência.')
+            }
+          />
+        )}
+
+        {abaAtiva === 'historico' && (
+          <HistoryPanel
+            movimentacoes={movimentacoes}
+            carregando={carregandoHistorico}
+            temMais={temMaisHistorico}
+            onCarregarMais={() =>
+              setLimiteHistorico((atual) => Math.min(1000, atual + 250))
+            }
+            onIrParaEstoque={() => setAbaAtiva('estoque')}
+          />
         )}
 
         {abaAtiva === 'categorias' && (
@@ -857,7 +1180,31 @@ export default function App() {
         )}
       </main>
 
+      {/* Barra fixa de confirmação de alterações pendentes */}
+      <PendingChangesBar
+        resumo={resumoPendencias}
+        salvando={salvandoPendencias}
+        onDescartarTudo={aoDescartarTodasPendencias}
+        onAbrirRevisao={() => {
+          setErroSalvamentoPendencias(null);
+          setModalRevisaoAberto(true);
+        }}
+      />
+
       {/* Modais */}
+      <PendingChangesModal
+        aberto={modalRevisaoAberto}
+        pendencias={pendencias}
+        mapaProdutosCloud={mapaProdutosCloud}
+        resumo={resumoPendencias}
+        salvando={salvandoPendencias}
+        erro={erroSalvamentoPendencias}
+        onFechar={() => setModalRevisaoAberto(false)}
+        onRemoverPendencia={aoDesfazerPendencia}
+        onDescartarTudo={aoDescartarTodasPendencias}
+        onConfirmarSalvar={() => void aoConfirmarSalvarPendencias()}
+      />
+
       <ProductFormModal
         aberto={modalAberto}
         produtoEmEdicao={produtoEmEdicao}
@@ -867,19 +1214,15 @@ export default function App() {
         onSalvar={(dados) => void aoSalvarProduto(dados)}
       />
 
-      <DeleteConfirmModal
-        produto={produtoParaExcluir}
-        onCancelar={() => setProdutoParaExcluir(null)}
-        onConfirmar={() => void confirmarExclusao()}
-      />
-
       <OfflineIndicator />
 
       {avisoTemporario && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed right-4 bottom-4 z-50 rounded-lg border border-zinc-200 bg-zinc-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900"
+          className={`fixed right-4 z-50 rounded-lg border border-zinc-200 bg-zinc-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 ${
+            temPendencias ? 'bottom-20' : 'bottom-4'
+          }`}
         >
           {avisoTemporario}
         </div>
