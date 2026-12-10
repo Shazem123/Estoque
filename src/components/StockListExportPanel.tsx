@@ -10,7 +10,6 @@ import {
 import { Produto } from '../types/inventory';
 import {
   agruparProdutosParaLista,
-  EscopoListaExportacao,
   formatarListaEstoqueTexto,
   FormatoListaExportacao,
 } from '../utils/stockListExport';
@@ -22,13 +21,7 @@ interface StockListExportPanelProps {
   onCopiado?: () => void;
 }
 
-const OPCOES_ESCOPO: { id: EscopoListaExportacao; rotulo: string }[] = [
-  { id: 'disponiveis', rotulo: 'Somente disponíveis' },
-  { id: 'todos', rotulo: 'Todo o estoque' },
-];
-
 const OPCOES_FORMATO: { id: FormatoListaExportacao; rotulo: string }[] = [
-  { id: 'padrao', rotulo: 'Texto padrão' },
   { id: 'simples', rotulo: 'Lista compacta' },
   { id: 'json', rotulo: 'JSON' },
 ];
@@ -39,8 +32,7 @@ export function StockListExportPanel({
   onVoltar,
   onCopiado,
 }: StockListExportPanelProps) {
-  const [escopo, setEscopo] = useState<EscopoListaExportacao>('disponiveis');
-  const [formato, setFormato] = useState<FormatoListaExportacao>('padrao');
+  const [formato, setFormato] = useState<FormatoListaExportacao>('simples');
   const [copiadoRecentemente, setCopiadoRecentemente] = useState(false);
   const [erroCopia, setErroCopia] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -51,10 +43,7 @@ export function StockListExportPanel({
     return () => window.clearTimeout(timer);
   }, [copiadoRecentemente]);
 
-  const grupos = useMemo(
-    () => agruparProdutosParaLista(produtos, escopo),
-    [produtos, escopo]
-  );
+  const grupos = useMemo(() => agruparProdutosParaLista(produtos), [produtos]);
 
   const textoGerado = useMemo(
     () => formatarListaEstoqueTexto(grupos, formato),
@@ -63,18 +52,12 @@ export function StockListExportPanel({
 
   const metricas = useMemo(() => {
     let totalItens = 0;
-    let totalDisponiveis = 0;
     for (const grupo of grupos) {
       totalItens += grupo.itens.length;
-      for (const item of grupo.itens) {
-        if (item.disponivel) totalDisponiveis += 1;
-      }
     }
     return {
       totalCategorias: grupos.length,
       totalItens,
-      totalDisponiveis,
-      totalIndisponiveis: totalItens - totalDisponiveis,
     };
   }, [grupos]);
 
@@ -98,7 +81,6 @@ export function StockListExportPanel({
       setCopiadoRecentemente(true);
       onCopiado?.();
     } catch {
-      // Fallback compatível com iframes e ambientes sem permissão direta de clipboard
       try {
         const el = textareaRef.current;
         if (!el) throw new Error('Área de texto indisponível');
@@ -137,7 +119,7 @@ export function StockListExportPanel({
 
   return (
     <section aria-label="Lista exportada do estoque" className="space-y-5">
-      {/* Barra superior de retorno e controles */}
+      {/* Barra superior de retorno e formato */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <button
           type="button"
@@ -148,60 +130,31 @@ export function StockListExportPanel({
           <span>Voltar ao Estoque</span>
         </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Escopo: somente disponíveis vs todo o estoque */}
-          <div
-            role="tablist"
-            aria-label="Itens incluídos na lista"
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-900"
-          >
-            {OPCOES_ESCOPO.map((opcao) => {
-              const ativo = escopo === opcao.id;
-              return (
-                <button
-                  key={opcao.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={ativo}
-                  onClick={() => setEscopo(opcao.id)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                    ativo
-                      ? 'bg-white text-[#E11D74] shadow-xs dark:bg-zinc-800 dark:text-[#F43F8E]'
-                      : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                  }`}
-                >
-                  {opcao.rotulo}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Formato do texto */}
-          <div
-            role="tablist"
-            aria-label="Formato da lista exportada"
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100 p-1 dark:border-zinc-800 dark:bg-zinc-900"
-          >
-            {OPCOES_FORMATO.map((opcao) => {
-              const ativo = formato === opcao.id;
-              return (
-                <button
-                  key={opcao.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={ativo}
-                  onClick={() => setFormato(opcao.id)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                    ativo
-                      ? 'bg-white text-[#E11D74] shadow-xs dark:bg-zinc-800 dark:text-[#F43F8E]'
-                      : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                  }`}
-                >
-                  {opcao.rotulo}
-                </button>
-              );
-            })}
-          </div>
+        {/* Formato do texto */}
+        <div
+          role="tablist"
+          aria-label="Formato da lista exportada"
+          className="inline-flex items-center gap-1 self-start rounded-lg border border-zinc-200 bg-zinc-100 p-1 sm:self-auto dark:border-zinc-800 dark:bg-zinc-900"
+        >
+          {OPCOES_FORMATO.map((opcao) => {
+            const ativo = formato === opcao.id;
+            return (
+              <button
+                key={opcao.id}
+                type="button"
+                role="tab"
+                aria-selected={ativo}
+                onClick={() => setFormato(opcao.id)}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                  ativo
+                    ? 'bg-white text-[#E11D74] shadow-xs dark:bg-zinc-800 dark:text-[#F43F8E]'
+                    : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                }`}
+              >
+                {opcao.rotulo}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -221,25 +174,12 @@ export function StockListExportPanel({
             aria-hidden="true"
           />
           <h2 className="mt-4 text-base font-semibold text-zinc-900 dark:text-zinc-100">
-            {escopo === 'disponiveis'
-              ? 'Nenhum produto disponível no estoque no momento'
-              : 'Nenhum produto cadastrado no estoque'}
+            Nenhum produto disponível no estoque no momento
           </h2>
           <p className="mt-1.5 max-w-md text-sm text-zinc-500 dark:text-zinc-400">
-            {escopo === 'disponiveis'
-              ? 'Todos os produtos estão com quantidade 0. Você pode alternar para "Todo o estoque" para visualizar os itens indisponíveis.'
-              : 'Cadastre produtos na aba Estoque para gerar sua lista automaticamente.'}
+            Somente produtos com quantidade maior que zero são incluídos na lista de exportação.
           </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-            {escopo === 'disponiveis' && produtos.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setEscopo('todos')}
-                className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-50 cursor-pointer dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-              >
-                Mostrar todo o estoque
-              </button>
-            )}
+          <div className="mt-5">
             <button
               type="button"
               onClick={onVoltar}
@@ -271,34 +211,14 @@ export function StockListExportPanel({
                   {metricas.totalCategorias === 1 ? 'categoria' : 'categorias'}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>
-                  <strong className="font-mono font-semibold text-zinc-800 tabular-nums dark:text-zinc-200">
-                    {metricas.totalItens}
-                  </strong>{' '}
-                  {metricas.totalItens === 1 ? 'produto' : 'produtos'}
-                </span>
-                <span aria-hidden="true">·</span>
                 <span className="text-emerald-600 dark:text-emerald-400">
                   <strong className="font-mono font-semibold tabular-nums">
-                    {metricas.totalDisponiveis}
+                    {metricas.totalItens}
                   </strong>{' '}
-                  {metricas.totalDisponiveis === 1
-                    ? 'disponível (Sim)'
-                    : 'disponíveis (Sim)'}
+                  {metricas.totalItens === 1
+                    ? 'produto disponível'
+                    : 'produtos disponíveis'}
                 </span>
-                {metricas.totalIndisponiveis > 0 && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-red-600 dark:text-red-400">
-                      <strong className="font-mono font-semibold tabular-nums">
-                        {metricas.totalIndisponiveis}
-                      </strong>{' '}
-                      {metricas.totalIndisponiveis === 1
-                        ? 'indisponível (Não)'
-                        : 'indisponíveis (Não)'}
-                    </span>
-                  </>
-                )}
               </div>
             </div>
 
@@ -352,7 +272,7 @@ export function StockListExportPanel({
           {/* Área de texto selecionável */}
           <div className="p-5">
             <label htmlFor="texto-lista-exportada" className="sr-only">
-              Lista de estoque separada por categorias
+              Lista de produtos disponíveis separada por categorias
             </label>
             <textarea
               id="texto-lista-exportada"

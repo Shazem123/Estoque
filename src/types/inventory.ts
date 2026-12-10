@@ -92,7 +92,7 @@ export interface MovimentacaoEstoque {
   criadoEm: string;
 }
 
-export type PeriodoHistorico = 'hoje' | '7d' | '30d' | 'tudo';
+export type PeriodoHistorico = 'hoje' | '7d' | '30d' | 'tudo' | 'custom';
 
 export type FiltroTipoHistorico = 'todas' | 'saida' | 'entrada' | 'outros';
 

@@ -1,7 +1,6 @@
 import { Produto } from '../types/inventory';
 
-export type FormatoListaExportacao = 'padrao' | 'simples' | 'json';
-export type EscopoListaExportacao = 'disponiveis' | 'todos';
+export type FormatoListaExportacao = 'simples' | 'json';
 
 export interface ItemListaExportada {
   nome: string;
@@ -15,24 +14,20 @@ export interface GrupoCategoriaExportada {
 }
 
 /**
- * Agrupa os produtos por categoria exata, preservando o nome exato e a disponibilidade booleana.
+ * Agrupa somente os produtos disponíveis (quantidade > 0) por categoria exata,
+ * preservando o nome exato do produto.
  */
 export function agruparProdutosParaLista(
-  produtos: Produto[],
-  escopo: EscopoListaExportacao
+  produtos: Produto[]
 ): GrupoCategoriaExportada[] {
-  const filtrados =
-    escopo === 'disponiveis'
-      ? produtos.filter((p) => p.quantidade > 0)
-      : produtos;
-
+  const disponiveis = produtos.filter((p) => p.quantidade > 0);
   const mapa = new Map<string, ItemListaExportada[]>();
 
-  for (const produto of filtrados) {
+  for (const produto of disponiveis) {
     const listaCat = mapa.get(produto.categoria) ?? [];
     listaCat.push({
       nome: produto.nome,
-      disponivel: produto.quantidade > 0,
+      disponivel: true,
       categoria: produto.categoria,
     });
     mapa.set(produto.categoria, listaCat);
@@ -47,7 +42,7 @@ export function agruparProdutosParaLista(
 }
 
 /**
- * Formata os grupos de categorias em texto pronto para copiar e colar.
+ * Formata os grupos de categorias disponíveis em texto pronto para copiar e colar.
  */
 export function formatarListaEstoqueTexto(
   grupos: GrupoCategoriaExportada[],
@@ -63,24 +58,9 @@ export function formatarListaEstoqueTexto(
     return JSON.stringify(objetoPorCategoria, null, 2);
   }
 
-  if (formato === 'simples') {
-    return grupos
-      .map((grupo) => {
-        const linhas = grupo.itens.map(
-          (item) => `- ${item.nome} (${item.disponivel ? 'Sim' : 'Não'})`
-        );
-        return `${grupo.categoria}\n${linhas.join('\n')}`;
-      })
-      .join('\n\n');
-  }
-
-  // Formato padrão: separado por categoria, com nome exato e disponibilidade em Sim/Não
   return grupos
     .map((grupo) => {
-      const linhas = grupo.itens.map(
-        (item) =>
-          `- ${item.nome} | Disponível: ${item.disponivel ? 'Sim' : 'Não'}`
-      );
+      const linhas = grupo.itens.map((item) => `- ${item.nome}`);
       return `${grupo.categoria}\n${linhas.join('\n')}`;
     })
     .join('\n\n');

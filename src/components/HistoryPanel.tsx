@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowDownRight,
   ArrowUpRight,
+  Calendar,
   Clock,
   Pencil,
   PlusCircle,
@@ -32,6 +33,7 @@ const OPCOES_PERIODO: { id: PeriodoHistorico; rotulo: string }[] = [
   { id: '7d', rotulo: '7 dias' },
   { id: '30d', rotulo: '30 dias' },
   { id: 'tudo', rotulo: 'Tudo' },
+  { id: 'custom', rotulo: 'Personalizado' },
 ];
 
 const OPCOES_TIPO: { id: FiltroTipoHistorico; rotulo: string }[] = [
@@ -65,8 +67,34 @@ function formatarDataHoraExata(iso: string): { data: string; hora: string } {
   };
 }
 
+function dataLocalParaInput(data: Date): string {
+  const ano = data.getFullYear();
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
+function parseDataInputLocal(
+  valor: string,
+  fimDoDia: boolean
+): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(valor)) return null;
+  const [ano, mes, dia] = valor.split('-').map(Number);
+  const d = fimDoDia
+    ? new Date(ano, mes - 1, dia, 23, 59, 59, 999)
+    : new Date(ano, mes - 1, dia, 0, 0, 0, 0);
+  const ms = d.getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function formatarDataInputBr(valor: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
+  const [ano, mes, dia] = valor.split('-');
+  return `${dia}/${mes}/${ano}`;
+}
+
 function inicioPeriodoMs(periodo: PeriodoHistorico): number | null {
-  if (periodo === 'tudo') return null;
+  if (periodo === 'tudo' || periodo === 'custom') return null;
   const agora = new Date();
   if (periodo === 'hoje') {
     const inicioHoje = new Date(
@@ -141,19 +169,47 @@ export function HistoryPanel({
   onIrParaEstoque,
 }: HistoryPanelProps) {
   const [periodo, setPeriodo] = useState<PeriodoHistorico>('30d');
+  const [dataInicio, setDataInicio] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 7);
+    return dataLocalParaInput(d);
+  });
+  const [dataFim, setDataFim] = useState<string>(() =>
+    dataLocalParaInput(new Date())
+  );
   const [filtroTipo, setFiltroTipo] = useState<FiltroTipoHistorico>('todas');
   const [termoBusca, setTermoBusca] = useState('');
   const [expandirRanking, setExpandirRanking] = useState(false);
 
-  // Filtra pelo período selecionado
+  const intervaloInvalido =
+    periodo === 'custom' &&
+    dataInicio !== '' &&
+    dataFim !== '' &&
+    dataInicio > dataFim;
+
+  // Filtra pelo período selecionado (incluindo intervalo customizado)
   const movimentacoesNoPeriodo = useMemo(() => {
+    if (periodo === 'custom') {
+      if (intervaloInvalido) return [];
+      const inicioMs = dataInicio ? parseDataInputLocal(dataInicio, false) : null;
+      const fimMs = dataFim ? parseDataInputLocal(dataFim, true) : null;
+
+      return movimentacoes.filter((mov) => {
+        const ts = new Date(mov.criadoEm).getTime();
+        if (Number.isNaN(ts)) return false;
+        if (inicioMs !== null && ts < inicioMs) return false;
+        if (fimMs !== null && ts > fimMs) return false;
+        return true;
+      });
+    }
+
     const limiteMs = inicioPeriodoMs(periodo);
     if (limiteMs === null) return movimentacoes;
     return movimentacoes.filter((mov) => {
       const ts = new Date(mov.criadoEm).getTime();
       return !Number.isNaN(ts) && ts >= limiteMs;
     });
-  }, [movimentacoes, periodo]);
+  }, [movimentacoes, periodo, dataInicio, dataFim, intervaloInvalido]);
 
   // KPIs gerais e ranking de produtos que mais saem no período
   const analytics = useMemo(() => {
@@ -263,8 +319,21 @@ export function HistoryPanel({
     ? analytics.ranking
     : analytics.ranking.slice(0, 5);
 
-  const rotuloPeriodoAtivo =
-    OPCOES_PERIODO.find((p) => p.id === periodo)?.rotulo ?? 'Período';
+  const rotuloPeriodoAtivo = useMemo(() => {
+    if (periodo === 'custom') {
+      if (dataInicio && dataFim) {
+        return `${formatarDataInputBr(dataInicio)} até ${formatarDataInputBr(dataFim)}`;
+      }
+      if (dataInicio) {
+        return `a partir de ${formatarDataInputBr(dataInicio)}`;
+      }
+      if (dataFim) {
+        return `até ${formatarDataInputBr(dataFim)}`;
+      }
+      return 'Personalizado';
+    }
+    return OPCOES_PERIODO.find((p) => p.id === periodo)?.rotulo ?? 'Período';
+  }, [periodo, dataInicio, dataFim]);
 
   if (carregando) {
     return (
@@ -289,43 +358,114 @@ export function HistoryPanel({
 
   return (
     <div className="space-y-6">
-      {/* Seletor de período */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            Período dos indicadores e movimentações:{' '}
-            <strong className="font-medium text-zinc-800 dark:text-zinc-200">
-              {rotuloPeriodoAtivo}
-            </strong>
-          </span>
+      {/* Seletor de período e intervalo customizado */}
+      <div className="space-y-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Período dos indicadores e movimentações:{' '}
+              <strong className="font-mono font-medium text-zinc-800 tabular-nums dark:text-zinc-200">
+                {rotuloPeriodoAtivo}
+              </strong>
+            </span>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Filtrar período do histórico"
+            className="inline-flex max-w-full items-center gap-1 self-start overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-100 p-1 sm:self-auto dark:border-zinc-800 dark:bg-zinc-900"
+          >
+            {OPCOES_PERIODO.map((opcao) => {
+              const ativo = periodo === opcao.id;
+              return (
+                <button
+                  key={opcao.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={ativo}
+                  onClick={() => setPeriodo(opcao.id)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                    ativo
+                      ? 'bg-white text-[#E11D74] shadow-xs dark:bg-zinc-800 dark:text-[#F43F8E]'
+                      : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {opcao.rotulo}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Filtrar período do histórico"
-          className="inline-flex items-center gap-1 self-start rounded-lg border border-zinc-200 bg-zinc-100 p-1 sm:self-auto dark:border-zinc-800 dark:bg-zinc-900"
-        >
-          {OPCOES_PERIODO.map((opcao) => {
-            const ativo = periodo === opcao.id;
-            return (
-              <button
-                key={opcao.id}
-                type="button"
-                role="tab"
-                aria-selected={ativo}
-                onClick={() => setPeriodo(opcao.id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                  ativo
-                    ? 'bg-white text-[#E11D74] shadow-xs dark:bg-zinc-800 dark:text-[#F43F8E]'
-                    : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
-                }`}
+        {periodo === 'custom' && (
+          <div className="flex flex-col gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="flex items-center gap-1.5 self-center text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                <Calendar
+                  className="h-3.5 w-3.5 text-[#E11D74] shrink-0 dark:text-[#F43F8E]"
+                  aria-hidden="true"
+                />
+                <span>Intervalo customizado</span>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="historico-data-inicio"
+                  className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
+                >
+                  Data inicial
+                </label>
+                <input
+                  id="historico-data-inicio"
+                  type="date"
+                  value={dataInicio}
+                  max={dataFim || undefined}
+                  onChange={(e) => setDataInicio(e.target.value)}
+                  className="mt-1 h-9 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-xs text-zinc-900 tabular-nums focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-[#F43F8E]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="historico-data-fim"
+                  className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
+                >
+                  Data final
+                </label>
+                <input
+                  id="historico-data-fim"
+                  type="date"
+                  value={dataFim}
+                  min={dataInicio || undefined}
+                  onChange={(e) => setDataFim(e.target.value)}
+                  className="mt-1 h-9 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-xs text-zinc-900 tabular-nums focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-[#F43F8E]"
+                />
+              </div>
+            </div>
+
+            {intervaloInvalido ? (
+              <span
+                role="alert"
+                className="text-xs font-medium text-red-600 dark:text-red-400"
               >
-                {opcao.rotulo}
+                A data inicial não pode ser posterior à data final.
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const hoje = dataLocalParaInput(new Date());
+                  setDataInicio(hoje);
+                  setDataFim(hoje);
+                }}
+                className="self-start text-xs font-medium text-[#E11D74] hover:underline sm:self-center cursor-pointer dark:text-[#F43F8E]"
+              >
+                Definir para hoje
               </button>
-            );
-          })}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* KPIs de Movimentação Geral */}
