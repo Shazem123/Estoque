@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { ClipboardList, LogOut, MessageSquareText, Moon, Sun } from 'lucide-react';
+import { ClipboardList, ListChecks, LogOut, MessageSquareText, Moon, Sun } from 'lucide-react';
 import { AuthGateScreen } from './components/AuthGateScreen';
+import { BulkCatalogSyncModal } from './components/BulkCatalogSyncModal';
 import { CategoriesPanel } from './components/CategoriesPanel';
 import { Header } from './components/Header';
 import { HistoryPanel } from './components/HistoryPanel';
@@ -21,6 +22,7 @@ import {
   adicionarCategoriaCloud,
   adicionarCategoriasPadraoCloud,
   alterarPapelMembroCloud,
+  aplicarPlanoSincronizacaoCloud,
   assinarCategoriasCloud,
   assinarEquipeAdmin,
   assinarLancamentosFinanceirosCloud,
@@ -57,6 +59,7 @@ import {
   TemaApp,
 } from './types/inventory';
 import { formatarReal } from './utils/currency';
+import { PlanoSincronizacaoCatalogo } from './utils/bulkCatalogSync';
 import {
   calcularResumoPendencias,
   produtoParaInput,
@@ -146,6 +149,7 @@ export default function App() {
     useState<FiltroDisponibilidade>('todos');
 
   const [modalAberto, setModalAberto] = useState(false);
+  const [modalLoteAberto, setModalLoteAberto] = useState(false);
   const [produtoEmEdicao, setProdutoEmEdicao] = useState<Produto | null>(null);
   const [avisoTemporario, setAvisoTemporario] = useState<string | null>(null);
 
@@ -1006,6 +1010,36 @@ export default function App() {
     };
   };
 
+  const aoAplicarPlanoLote = async (
+    plano: PlanoSincronizacaoCatalogo,
+    categoriaAlvo: string
+  ) => {
+    if (!uid) {
+      throw new Error('Sessão expirada. Faça login novamente.');
+    }
+
+    const existeCategoria = categoriasItens.some(
+      (c) => c.name.trim().toLowerCase() === categoriaAlvo.trim().toLowerCase()
+    );
+    if (!existeCategoria && plano.criacoes.length > 0) {
+      await adicionarCategoriaCloud(categoriasItens, categoriaAlvo, uid);
+    }
+
+    const res = await aplicarPlanoSincronizacaoCloud(plano, uid, nomeAtor);
+    const resumoPartes: string[] = [];
+    if (res.totalCriados > 0) resumoPartes.push(`${res.totalCriados} novos`);
+    if (res.totalAtualizados > 0)
+      resumoPartes.push(`${res.totalAtualizados} atualizados`);
+    if (res.totalZerados > 0) resumoPartes.push(`${res.totalZerados} zerados`);
+    if (res.totalMaiusculas > 0)
+      resumoPartes.push(`${res.totalMaiusculas} em maiúsculo`);
+
+    setAvisoTemporario(
+      `Catálogo atualizado: ${resumoPartes.join(' · ')}.`
+    );
+    return res;
+  };
+
   const tituloPagina =
     abaAtiva === 'estoque'
       ? 'Controle de Estoque'
@@ -1099,6 +1133,18 @@ export default function App() {
                     aria-hidden="true"
                   />
                   <span>Exportar lista</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setModalLoteAberto(true)}
+                  className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 transition-colors hover:border-[#E11D74] hover:text-[#E11D74] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D74] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-[#F43F8E] dark:hover:text-[#F43F8E]"
+                >
+                  <ListChecks
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Atualizar lista</span>
                 </button>
               </>
             )}
@@ -1328,6 +1374,16 @@ export default function App() {
         categoriasItens={categoriasItens}
         onFechar={fecharModal}
         onSalvar={(dados) => void aoSalvarProduto(dados)}
+      />
+
+      <BulkCatalogSyncModal
+        aberto={modalLoteAberto}
+        produtosCloud={produtos}
+        categoriasItens={categoriasItens}
+        nomesCategorias={nomesCategorias}
+        temAlteracoesPendentes={temPendencias}
+        onFechar={() => setModalLoteAberto(false)}
+        onAplicarPlano={aoAplicarPlanoLote}
       />
 
       <OfflineIndicator />

@@ -311,7 +311,7 @@ export function removerCategoria(
 export function criarProduto(listaAtual: Produto[], input: ProdutoInput): Produto[] {
   const novo: Produto = {
     id: gerarIdUnico(),
-    nome: input.nome.trim(),
+    nome: input.nome.trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR'),
     categoria: validarCategoria(input.categoria),
     quantidade: sanitizarQuantidade(input.quantidade),
     estoqueMinimo: sanitizarQuantidade(input.estoqueMinimo),
@@ -333,7 +333,7 @@ export function atualizarProduto(
     if (produto.id !== id) return produto;
     return {
       ...produto,
-      nome: input.nome.trim(),
+      nome: input.nome.trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR'),
       categoria: validarCategoria(input.categoria),
       quantidade: sanitizarQuantidade(input.quantidade),
       estoqueMinimo: sanitizarQuantidade(input.estoqueMinimo),

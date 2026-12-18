@@ -136,7 +136,10 @@ export function ProductFormModal({
     e.preventDefault();
     setErro(null);
 
-    const nomeLimpo = nome.trim().replace(/\s+/g, ' ');
+    const nomeLimpo = nome
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLocaleUpperCase('pt-BR');
     if (nomeLimpo.length < 2 || nomeLimpo.length > 120) {
       setErro('Informe o nome do produto (entre 2 e 120 caracteres).');
       return;
@@ -245,9 +248,9 @@ export function ProductFormModal({
               required
               maxLength={120}
               value={nome}
-              onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex.: Body Splash Infinity 200ml"
-              className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-[#F43F8E]"
+              onChange={(e) => setNome(e.target.value.toLocaleUpperCase('pt-BR'))}
+              placeholder="Ex.: BODY SPLASH INFINITY 200ML"
+              className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm uppercase text-zinc-900 placeholder:normal-case placeholder:text-zinc-400 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-[#F43F8E]"
             />
           </div>
 

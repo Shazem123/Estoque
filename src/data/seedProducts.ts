@@ -12,7 +12,7 @@ export function criarCatalogoInicial(): Produto[] {
   return [
     {
       id: 'wp-001',
-      nome: 'Desodorante Colônia Viki Dark 100ml',
+      nome: 'DESODORANTE COLÔNIA VIKI DARK 100ML',
       categoria: 'Perfumaria',
       quantidade: 14,
       estoqueMinimo: 5,
@@ -21,7 +21,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-002',
-      nome: 'Desodorante Colônia King Blue Spicy 100ml',
+      nome: 'DESODORANTE COLÔNIA KING BLUE SPICY 100ML',
       categoria: 'Perfumaria',
       quantidade: 2,
       estoqueMinimo: 4,
@@ -30,7 +30,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-003',
-      nome: 'Body Splash Bomb One Impact 200ml',
+      nome: 'BODY SPLASH BOMB ONE IMPACT 200ML',
       categoria: 'Body Splash',
       quantidade: 22,
       estoqueMinimo: 6,
@@ -39,7 +39,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-004',
-      nome: 'Body Splash Heaven V 200ml',
+      nome: 'BODY SPLASH HEAVEN V 200ML',
       categoria: 'Body Splash',
       quantidade: 0,
       estoqueMinimo: 5,
@@ -48,7 +48,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-005',
-      nome: 'Sérum Facial Vitamina C 30ml',
+      nome: 'SÉRUM FACIAL VITAMINA C 30ML',
       categoria: 'Skincare',
       quantidade: 9,
       estoqueMinimo: 3,
@@ -57,7 +57,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-006',
-      nome: 'Espuma de Limpeza Facial 150ml',
+      nome: 'ESPUMA DE LIMPEZA FACIAL 150ML',
       categoria: 'Skincare',
       quantidade: 0,
       estoqueMinimo: 3,
@@ -66,7 +66,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-007',
-      nome: 'Base Líquida Alta Cobertura',
+      nome: 'BASE LÍQUIDA ALTA COBERTURA',
       categoria: 'Maquiagem',
       quantidade: 3,
       estoqueMinimo: 3,
@@ -75,7 +75,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-008',
-      nome: 'Gloss Labial Hidratante Pink',
+      nome: 'GLOSS LABIAL HIDRATANTE PINK',
       categoria: 'Maquiagem',
       quantidade: 18,
       estoqueMinimo: 5,
@@ -84,7 +84,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-009',
-      nome: 'Shampoo Hidratante Reconstrutor 300ml',
+      nome: 'SHAMPOO HIDRATANTE RECONSTRUTOR 300ML',
       categoria: 'Cabelos',
       quantidade: 7,
       estoqueMinimo: 3,
@@ -93,7 +93,7 @@ export function criarCatalogoInicial(): Produto[] {
     },
     {
       id: 'wp-010',
-      nome: 'Body Cream Hidratante Desodorante 200g',
+      nome: 'BODY CREAM HIDRATANTE DESODORANTE 200G',
       categoria: 'Banho & Corpo',
       quantidade: 11,
       estoqueMinimo: 4,

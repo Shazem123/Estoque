@@ -42,6 +42,10 @@ import {
   temDiferencaProduto,
 } from '../utils/inventoryChanges';
 import { gerarResumoItensPedido } from '../utils/whatsappOrder';
+import {
+  paraMaiusculoPtBR,
+  PlanoSincronizacaoCatalogo,
+} from '../utils/bulkCatalogSync';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'shazemstarve.io@gmail.com';
 
@@ -313,7 +317,7 @@ export async function criarProdutoCloud(
   const id = gerarIdSeguro('prod');
   const movId = gerarIdSeguro('mov');
   const batchId = gerarIdSeguro('lote');
-  const nome = normalizarTexto(input.nome, MAX_NOME_PRODUTO);
+  const nome = paraMaiusculoPtBR(input.nome).slice(0, MAX_NOME_PRODUTO);
   const categoria = normalizarTexto(input.categoria, MAX_NOME_CATEGORIA);
   const quantidade = sanitizarQuantidade(input.quantidade);
   const estoqueMinimo = sanitizarQuantidade(input.estoqueMinimo);
@@ -409,7 +413,7 @@ export async function confirmarAlteracoesPendentesCloud(
       continue;
     }
 
-    const nome = normalizarTexto(alt.novo.nome, MAX_NOME_PRODUTO);
+    const nome = paraMaiusculoPtBR(alt.novo.nome).slice(0, MAX_NOME_PRODUTO);
     const categoria = normalizarTexto(alt.novo.categoria, MAX_NOME_CATEGORIA);
     const quantidade = sanitizarQuantidade(alt.novo.quantidade);
     const estoqueMinimo = sanitizarQuantidade(alt.novo.estoqueMinimo);
@@ -628,7 +632,7 @@ export async function atualizarProdutoCloud(
   input: ProdutoInput,
   uid: string
 ): Promise<void> {
-  const nome = normalizarTexto(input.nome, MAX_NOME_PRODUTO);
+  const nome = paraMaiusculoPtBR(input.nome).slice(0, MAX_NOME_PRODUTO);
   const categoria = normalizarTexto(input.categoria, MAX_NOME_CATEGORIA);
 
   if (nome.length < 2) {
@@ -1436,5 +1440,210 @@ export async function carregarItensLancamentoCloud(
       .sort((a, b) => a.productName.localeCompare(b.productName, 'pt-BR'));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// =========================================================================
+// Sincronização em Lote de Lista de Estoque & Padronização em MAIÚSCULO
+// =========================================================================
+
+export async function aplicarPlanoSincronizacaoCloud(
+  plano: PlanoSincronizacaoCatalogo,
+  uid: string,
+  actorName: string
+): Promise<{
+  totalCriados: number;
+  totalAtualizados: number;
+  totalZerados: number;
+  totalMaiusculas: number;
+}> {
+  const nomeAtor = normalizarTexto(actorName, MAX_DISPLAY_NAME) || 'Membro';
+  const batchId = gerarIdSeguro('sync');
+
+  type OperacaoLote =
+    | {
+        kind: 'create';
+        nome: string;
+        categoria: string;
+        quantidade: number;
+        estoqueMinimo: number;
+        precoCentavos: number | null;
+      }
+    | {
+        kind: 'update';
+        produto: Produto;
+        nomeNovo: string;
+        quantidadeNova: number;
+        resumo: string;
+      };
+
+  const operacoes: OperacaoLote[] = [];
+
+  for (const c of plano.criacoes) {
+    const nome = paraMaiusculoPtBR(c.nome).slice(0, MAX_NOME_PRODUTO);
+    const categoria = normalizarTexto(c.categoria, MAX_NOME_CATEGORIA);
+    if (nome.length < 2 || categoria.length < 2) continue;
+    operacoes.push({
+      kind: 'create',
+      nome,
+      categoria,
+      quantidade: sanitizarQuantidade(c.quantidade),
+      estoqueMinimo: sanitizarQuantidade(c.estoqueMinimo),
+      precoCentavos: sanitizarPreco(c.precoCentavos),
+    });
+  }
+
+  for (const u of plano.atualizacoesLista) {
+    const nomeNovo = paraMaiusculoPtBR(u.nomeNovo).slice(0, MAX_NOME_PRODUTO);
+    const qtdNova = sanitizarQuantidade(u.quantidadeNova);
+    const partes: string[] = [`Atualização em lote (${u.produto.categoria})`];
+    if (u.produto.nome !== nomeNovo) {
+      partes.push(`Nome: ${u.produto.nome} → ${nomeNovo}`);
+    }
+    operacoes.push({
+      kind: 'update',
+      produto: u.produto,
+      nomeNovo,
+      quantidadeNova: qtdNova,
+      resumo: partes.join(' · ').slice(0, 240),
+    });
+  }
+
+  for (const z of plano.zerados) {
+    const nomeNovo = paraMaiusculoPtBR(z.nomeNovo).slice(0, MAX_NOME_PRODUTO);
+    const partes: string[] = ['Zerado (ausente na nova lista)'];
+    if (z.produto.nome !== nomeNovo) {
+      partes.push(`Nome em maiúsculo`);
+    }
+    operacoes.push({
+      kind: 'update',
+      produto: z.produto,
+      nomeNovo,
+      quantidadeNova: 0,
+      resumo: partes.join(' · ').slice(0, 240),
+    });
+  }
+
+  for (const m of plano.maiusculasOutros) {
+    const nomeNovo = paraMaiusculoPtBR(m.nomeNovo).slice(0, MAX_NOME_PRODUTO);
+    if (m.produto.nome === nomeNovo) continue;
+    operacoes.push({
+      kind: 'update',
+      produto: m.produto,
+      nomeNovo,
+      quantidadeNova: m.produto.quantidade,
+      resumo: `Padronização em maiúsculo: ${m.produto.nome} → ${nomeNovo}`.slice(
+        0,
+        240
+      ),
+    });
+  }
+
+  if (operacoes.length === 0) {
+    return {
+      totalCriados: 0,
+      totalAtualizados: 0,
+      totalZerados: 0,
+      totalMaiusculas: 0,
+    };
+  }
+
+  // Máximo de 6 operações por lote para respeitar o limite de leituras de regras (existsAfter)
+  const TAMANHO_LOTE = 6;
+
+  try {
+    for (let i = 0; i < operacoes.length; i += TAMANHO_LOTE) {
+      const chunk = operacoes.slice(i, i + TAMANHO_LOTE);
+      const batch = writeBatch(db);
+
+      for (const op of chunk) {
+        const movId = gerarIdSeguro('mov');
+
+        if (op.kind === 'create') {
+          const prodId = gerarIdSeguro('prod');
+          const resumoCriacao =
+            op.precoCentavos !== null
+              ? `Cadastro em lote · Preço: ${formatarReal(op.precoCentavos)} · Mín.: ${op.estoqueMinimo}`
+              : `Cadastro em lote · Mín.: ${op.estoqueMinimo}`;
+
+          batch.set(doc(db, 'products', prodId), {
+            nome: op.nome,
+            categoria: op.categoria,
+            quantidade: op.quantidade,
+            estoqueMinimo: op.estoqueMinimo,
+            precoCentavos: op.precoCentavos,
+            createdBy: uid,
+            updatedBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          batch.set(doc(db, 'stockMovements', movId), {
+            productId: prodId,
+            productName: op.nome,
+            categoria: op.categoria,
+            tipo: 'criacao',
+            quantidadeAnterior: 0,
+            quantidadeNova: op.quantidade,
+            delta: op.quantidade,
+            resumoAlteracoes: resumoCriacao.slice(0, 240),
+            actorUid: uid,
+            actorName: nomeAtor,
+            batchId,
+            createdAt: serverTimestamp(),
+          });
+        } else {
+          const delta = op.quantidadeNova - op.produto.quantidade;
+          const tipo: TipoMovimentacao =
+            delta > 0 ? 'entrada' : delta < 0 ? 'saida' : 'edicao';
+
+          const mudouNome = op.produto.nome !== op.nomeNovo;
+
+          if (mudouNome) {
+            batch.update(doc(db, 'products', op.produto.id), {
+              nome: op.nomeNovo,
+              categoria: op.produto.categoria,
+              quantidade: op.quantidadeNova,
+              estoqueMinimo: op.produto.estoqueMinimo,
+              precoCentavos: op.produto.precoCentavos,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.update(doc(db, 'products', op.produto.id), {
+              quantidade: op.quantidadeNova,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          batch.set(doc(db, 'stockMovements', movId), {
+            productId: op.produto.id,
+            productName: op.nomeNovo,
+            categoria: normalizarTexto(op.produto.categoria, MAX_NOME_CATEGORIA),
+            tipo,
+            quantidadeAnterior: op.produto.quantidade,
+            quantidadeNova: op.quantidadeNova,
+            delta,
+            resumoAlteracoes: op.resumo,
+            actorUid: uid,
+            actorName: nomeAtor,
+            batchId,
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+
+      await batch.commit();
+    }
+
+    return {
+      totalCriados: plano.criacoes.length,
+      totalAtualizados: plano.atualizacoesLista.length,
+      totalZerados: plano.zerados.length,
+      totalMaiusculas: plano.maiusculasOutros.length,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'products');
   }
 }
