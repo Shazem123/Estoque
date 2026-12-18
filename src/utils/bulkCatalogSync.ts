@@ -5,9 +5,23 @@ export interface ItemListaContagem {
   quantidade: number;
 }
 
+export type IdPresetLista =
+  | 'bodysplash'
+  | 'perfumes'
+  | 'bodycream'
+  | 'corporal'
+  | 'capsulas';
+
+export interface PresetListaEstoque {
+  id: IdPresetLista;
+  rotulo: string;
+  categoriaPadrao: string;
+  termosBuscaCategoria: string[];
+  itens: ItemListaContagem[];
+}
+
 /**
- * Lista oficial de reposição/contagem de Body Splash informada pelo usuário
- * (25 produtos · 57 unidades no total).
+ * Lista oficial de contagem de Body Splash (25 produtos · 57 unidades).
  */
 export const LISTA_BODYSPLASH_REVISADA: ItemListaContagem[] = [
   { nome: 'MY WE DAISY', quantidade: 2 },
@@ -37,9 +51,133 @@ export const LISTA_BODYSPLASH_REVISADA: ItemListaContagem[] = [
   { nome: 'HEAVEN TRADICIONAL', quantidade: 2 },
 ];
 
-export const TEXTO_BODYSPLASH_REVISADA = LISTA_BODYSPLASH_REVISADA.map(
-  (item) => `${item.quantidade} - ${item.nome}`
-).join('\n');
+/**
+ * Lista oficial de contagem de Perfumes (21 produtos · 44 unidades).
+ */
+export const LISTA_PERFUMES_REVISADA: ItemListaContagem[] = [
+  { nome: 'HEAVEN TRADICIONAL', quantidade: 5 },
+  { nome: 'HEAVEN BRIDE', quantidade: 2 },
+  { nome: 'HEAVEN BLUE', quantidade: 1 },
+  { nome: 'HEAVEN V', quantidade: 1 },
+  { nome: 'HEAVEN SANTAL', quantidade: 1 },
+  { nome: 'ETERNAL', quantidade: 2 },
+  { nome: 'MARTIN', quantidade: 1 },
+  { nome: 'ONE TOUCH SILK', quantidade: 2 },
+  { nome: 'VF BLOOM', quantidade: 1 },
+  { nome: 'VF GOLDEN', quantidade: 4 },
+  { nome: 'VF 5 ANOS', quantidade: 2 },
+  { nome: 'RED', quantidade: 2 },
+  { nome: 'WONBLOOM FEVER', quantidade: 2 },
+  { nome: 'FATAL BLACK', quantidade: 2 },
+  { nome: 'TRY ROYALE', quantidade: 3 },
+  { nome: 'MY WE DAISY', quantidade: 1 },
+  { nome: 'GHANDAN', quantidade: 4 },
+  { nome: 'ONE TOUCH LATTE', quantidade: 4 },
+  { nome: 'HAYLAS', quantidade: 2 },
+  { nome: 'OBSESSED PINK', quantidade: 1 },
+  { nome: 'RUBY AMETIST', quantidade: 1 },
+];
+
+/**
+ * Lista oficial de contagem de Body Cream (2 produtos · 2 unidades).
+ */
+export const LISTA_BODYCREAM_REVISADA: ItemListaContagem[] = [
+  { nome: 'VANILLA WISH', quantidade: 1 },
+  { nome: 'ONE TOUCH WARM', quantidade: 1 },
+];
+
+/**
+ * Lista oficial de contagem de Corporal (4 produtos · 7 unidades).
+ */
+export const LISTA_CORPORAL_REVISADA: ItemListaContagem[] = [
+  { nome: 'OBSESSED TRADICIONAL', quantidade: 2 },
+  { nome: 'VF AQUA', quantidade: 1 },
+  { nome: 'SABONETE ONE TOUCH SILK', quantidade: 3 },
+  { nome: 'SUN CARE', quantidade: 1 },
+];
+
+/**
+ * Lista oficial de contagem de Cápsulas (2 produtos · 3 unidades).
+ */
+export const LISTA_CAPSULAS_REVISADA: ItemListaContagem[] = [
+  { nome: 'CABELOS E UNHAS', quantidade: 2 },
+  { nome: 'ÁCIDO HIALURÔNICO', quantidade: 1 },
+];
+
+export const PRESETS_LISTAS_ESTOQUE: PresetListaEstoque[] = [
+  {
+    id: 'perfumes',
+    rotulo: 'Perfumes',
+    categoriaPadrao: 'Perfumaria',
+    termosBuscaCategoria: ['perfumes', 'perfume', 'perfumaria'],
+    itens: LISTA_PERFUMES_REVISADA,
+  },
+  {
+    id: 'bodycream',
+    rotulo: 'Body Cream',
+    categoriaPadrao: 'Body Cream',
+    termosBuscaCategoria: ['bodycream', 'body cream'],
+    itens: LISTA_BODYCREAM_REVISADA,
+  },
+  {
+    id: 'corporal',
+    rotulo: 'Corporal',
+    categoriaPadrao: 'Corporal',
+    termosBuscaCategoria: ['corporal'],
+    itens: LISTA_CORPORAL_REVISADA,
+  },
+  {
+    id: 'capsulas',
+    rotulo: 'Cápsulas',
+    categoriaPadrao: 'Cápsulas',
+    termosBuscaCategoria: ['capsulas', 'cápsulas', 'capsula', 'cápsula'],
+    itens: LISTA_CAPSULAS_REVISADA,
+  },
+  {
+    id: 'bodysplash',
+    rotulo: 'Body Splash',
+    categoriaPadrao: 'Body Splash',
+    termosBuscaCategoria: ['bodysplash', 'body splash'],
+    itens: LISTA_BODYSPLASH_REVISADA,
+  },
+];
+
+export function formatarListaContagemTexto(itens: ItemListaContagem[]): string {
+  return itens.map((item) => `${item.quantidade} - ${item.nome}`).join('\n');
+}
+
+export const TEXTO_BODYSPLASH_REVISADA = formatarListaContagemTexto(
+  LISTA_BODYSPLASH_REVISADA
+);
+
+export function encontrarCategoriaParaPreset(
+  preset: PresetListaEstoque,
+  nomesCategorias: string[]
+): string {
+  const normalizar = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '');
+
+  for (const termo of preset.termosBuscaCategoria) {
+    const termoNorm = normalizar(termo);
+    const exata = nomesCategorias.find((cat) => normalizar(cat) === termoNorm);
+    if (exata) return exata;
+  }
+
+  for (const termo of preset.termosBuscaCategoria) {
+    const termoNorm = normalizar(termo);
+    const parcial = nomesCategorias.find((cat) =>
+      normalizar(cat).includes(termoNorm)
+    );
+    if (parcial) return parcial;
+  }
+
+  return preset.categoriaPadrao;
+}
 
 export function paraMaiusculoPtBR(valor: string): string {
   return valor.trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR');
@@ -63,13 +201,14 @@ function normalizarChaveComparacao(valor: string): string {
 }
 
 /**
- * Remove prefixo/sufixo genérico da linha Body Splash apenas para tentar casar
- * nomes existentes como "BODY SPLASH MY WE DAISY 200ML" com "MY WE DAISY".
+ * Remove prefixos/sufixos genéricos apenas para tentar casar nomes existentes
+ * como "BODY SPLASH MY WE DAISY 200ML" ou "DESODORANTE COLÔNIA HEAVEN V 100ML"
+ * dentro da mesma categoria alvo.
  */
-function normalizarChaveSemPrefixoBodySplash(valor: string): string {
+function normalizarChaveFlexivel(valor: string): string {
   return normalizarChaveComparacao(valor)
-    .replace(/^BODY\s+SPLASH\s+/i, '')
-    .replace(/\s+\d+\s*ML$/i, '')
+    .replace(/^(BODY\s+SPLASH|DESODORANTE\s+COLONIA|PERFUME|BODY\s+CREAM|CREME\s+CORPORAL|HIDRATANTE\s+CORPORAL|CAPSULAS?)\s+/i, '')
+    .replace(/\s+\d+\s*(ML|G|MG|CAPS|CAPSULAS?)$/i, '')
     .trim();
 }
 
@@ -168,7 +307,7 @@ export function planejarSincronizacaoCatalogo(params: {
 
   for (const prod of produtosDaCategoria) {
     const kExata = normalizarChaveComparacao(prod.nome);
-    const kFlex = normalizarChaveSemPrefixoBodySplash(prod.nome);
+    const kFlex = normalizarChaveFlexivel(prod.nome);
 
     const listaExata = porChaveExata.get(kExata) ?? [];
     listaExata.push(prod);
@@ -190,7 +329,7 @@ export function planejarSincronizacaoCatalogo(params: {
     totalUnidadesLista += item.quantidade;
 
     const kExata = normalizarChaveComparacao(nomeFinal);
-    const kFlex = normalizarChaveSemPrefixoBodySplash(nomeFinal);
+    const kFlex = normalizarChaveFlexivel(nomeFinal);
 
     const candidato =
       (porChaveExata.get(kExata) ?? []).find((p) => !idsCasados.has(p.id)) ??

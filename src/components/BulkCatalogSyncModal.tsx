@@ -8,10 +8,14 @@ import {
 } from 'lucide-react';
 import { CategoriaItem, Produto } from '../types/inventory';
 import {
+  encontrarCategoriaParaPreset,
+  formatarListaContagemTexto,
+  IdPresetLista,
   parseListaContagemTexto,
   planejarSincronizacaoCatalogo,
   PlanoSincronizacaoCatalogo,
-  TEXTO_BODYSPLASH_REVISADA,
+  PresetListaEstoque,
+  PRESETS_LISTAS_ESTOQUE,
 } from '../utils/bulkCatalogSync';
 import { formatarReal } from '../utils/currency';
 
@@ -33,14 +37,6 @@ interface BulkCatalogSyncModalProps {
   }>;
 }
 
-function encontrarCategoriaBodySplash(nomesCategorias: string[]): string {
-  const encontrada = nomesCategorias.find((cat) => {
-    const normalizada = cat.trim().toLowerCase().replace(/\s+/g, '');
-    return normalizada === 'bodysplash' || normalizada.includes('bodysplash');
-  });
-  return encontrada ?? 'Body Splash';
-}
-
 export function BulkCatalogSyncModal({
   aberto,
   produtosCloud,
@@ -50,23 +46,39 @@ export function BulkCatalogSyncModal({
   onFechar,
   onAplicarPlano,
 }: BulkCatalogSyncModalProps) {
-  const categoriaSugerida = useMemo(
-    () => encontrarCategoriaBodySplash(nomesCategorias),
-    [nomesCategorias]
-  );
+  const presetInicial = PRESETS_LISTAS_ESTOQUE[0];
 
-  const [categoriaAlvo, setCategoriaAlvo] = useState(categoriaSugerida);
-  const [textoLista, setTextoLista] = useState(TEXTO_BODYSPLASH_REVISADA);
+  const [presetAtivoId, setPresetAtivoId] = useState<IdPresetLista>(
+    presetInicial.id
+  );
+  const [categoriaAlvo, setCategoriaAlvo] = useState(() =>
+    encontrarCategoriaParaPreset(presetInicial, nomesCategorias)
+  );
+  const [textoLista, setTextoLista] = useState(() =>
+    formatarListaContagemTexto(presetInicial.itens)
+  );
   const [zerarAusentes, setZerarAusentes] = useState(true);
   const [padronizarMaiusculas, setPadronizarMaiusculas] = useState(true);
   const [aplicando, setAplicando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [mensagemSucessoPreset, setMensagemSucessoPreset] = useState<
+    string | null
+  >(null);
+
+  const presetAtivo = useMemo<PresetListaEstoque>(
+    () =>
+      PRESETS_LISTAS_ESTOQUE.find((p) => p.id === presetAtivoId) ??
+      presetInicial,
+    [presetAtivoId, presetInicial]
+  );
 
   useEffect(() => {
     if (!aberto) return;
-    setCategoriaAlvo(categoriaSugerida);
+    setCategoriaAlvo(encontrarCategoriaParaPreset(presetAtivo, nomesCategorias));
     setErro(null);
-  }, [aberto, categoriaSugerida]);
+    setMensagemSucessoPreset(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberto]);
 
   useEffect(() => {
     if (!aberto) return;
@@ -77,11 +89,31 @@ export function BulkCatalogSyncModal({
     return () => window.removeEventListener('keydown', aoTecla);
   }, [aberto, aplicando, onFechar]);
 
+  const selecionarPreset = (preset: PresetListaEstoque) => {
+    setPresetAtivoId(preset.id);
+    setCategoriaAlvo(encontrarCategoriaParaPreset(preset, nomesCategorias));
+    setTextoLista(formatarListaContagemTexto(preset.itens));
+    setErro(null);
+    setMensagemSucessoPreset(null);
+  };
+
   const opcoesCategoria = useMemo(() => {
     const conjunto = new Set(nomesCategorias);
-    if (categoriaSugerida) conjunto.add(categoriaSugerida);
+    for (const preset of PRESETS_LISTAS_ESTOQUE) {
+      conjunto.add(encontrarCategoriaParaPreset(preset, nomesCategorias));
+    }
+    if (categoriaAlvo.trim()) conjunto.add(categoriaAlvo.trim());
     return Array.from(conjunto).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [nomesCategorias, categoriaSugerida]);
+  }, [nomesCategorias, categoriaAlvo]);
+
+  const categoriaExisteNoBanco = useMemo(
+    () =>
+      categoriasItens.some(
+        (c) =>
+          c.name.trim().toLowerCase() === categoriaAlvo.trim().toLowerCase()
+      ),
+    [categoriasItens, categoriaAlvo]
+  );
 
   const precoPadraoCategoria = useMemo(() => {
     const encontrada = categoriasItens.find(
@@ -127,9 +159,20 @@ export function BulkCatalogSyncModal({
     if (!podeAplicar) return;
     setAplicando(true);
     setErro(null);
+    setMensagemSucessoPreset(null);
     try {
-      await onAplicarPlano(plano, categoriaAlvo.trim());
-      onFechar();
+      const res = await onAplicarPlano(plano, categoriaAlvo.trim());
+      const partes: string[] = [];
+      if (res.totalCriados > 0) partes.push(`${res.totalCriados} novos`);
+      if (res.totalAtualizados > 0)
+        partes.push(`${res.totalAtualizados} atualizados`);
+      if (res.totalZerados > 0) partes.push(`${res.totalZerados} zerados`);
+      if (res.totalMaiusculas > 0)
+        partes.push(`${res.totalMaiusculas} em maiúsculo`);
+
+      setMensagemSucessoPreset(
+        `Lista "${presetAtivo.rotulo}" aplicada em "${categoriaAlvo.trim()}": ${partes.join(' · ')}. Selecione outra lista acima se quiser continuar.`
+      );
     } catch (error) {
       setErro(
         error instanceof Error
@@ -167,10 +210,10 @@ export function BulkCatalogSyncModal({
                 id="titulo-modal-lote"
                 className="font-display text-base font-bold text-zinc-900 dark:text-zinc-50"
               >
-                Atualizar lista de estoque e padronizar MAIÚSCULO
+                Atualizar listas de estoque e padronizar MAIÚSCULO
               </h2>
               <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                Revise o comparativo abaixo antes de aplicar. Tudo é registrado no histórico de movimentações.
+                Escolha uma lista pronta abaixo, confira a categoria e o comparativo, e aplique com 1 clique.
               </p>
             </div>
           </div>
@@ -188,6 +231,39 @@ export function BulkCatalogSyncModal({
 
         {/* Corpo rolável */}
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {/* Seletor das listas prontas */}
+          <div>
+            <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+              Listas prontas para aplicar
+            </span>
+            <div
+              role="tablist"
+              aria-label="Selecionar lista pronta de contagem"
+              className="mt-1.5 flex flex-wrap items-center gap-1.5"
+            >
+              {PRESETS_LISTAS_ESTOQUE.map((preset) => {
+                const ativo = preset.id === presetAtivoId;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={ativo}
+                    disabled={aplicando}
+                    onClick={() => selecionarPreset(preset)}
+                    className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                      ativo
+                        ? 'border-[#E11D74] bg-[#E11D74] text-white dark:border-[#F43F8E] dark:bg-[#F43F8E] dark:text-zinc-950'
+                        : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700'
+                    }`}
+                  >
+                    {preset.rotulo} · {preset.itens.length}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {temAlteracoesPendentes && (
             <div
               role="alert"
@@ -203,6 +279,19 @@ export function BulkCatalogSyncModal({
             </div>
           )}
 
+          {mensagemSucessoPreset && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
+            >
+              <CheckCircle2
+                className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              <span>{mensagemSucessoPreset}</span>
+            </div>
+          )}
+
           {erro && (
             <div
               role="alert"
@@ -212,7 +301,7 @@ export function BulkCatalogSyncModal({
             </div>
           )}
 
-          {/* Configuração da categoria e lista */}
+          {/* Configuração da categoria e opções */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label
@@ -224,7 +313,10 @@ export function BulkCatalogSyncModal({
               <select
                 id="lote-categoria"
                 value={categoriaAlvo}
-                onChange={(e) => setCategoriaAlvo(e.target.value)}
+                onChange={(e) => {
+                  setCategoriaAlvo(e.target.value);
+                  setMensagemSucessoPreset(null);
+                }}
                 disabled={aplicando}
                 className="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-900 focus:border-[#E11D74] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-[#F43F8E]"
               >
@@ -235,7 +327,12 @@ export function BulkCatalogSyncModal({
                 ))}
               </select>
               <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                Novos itens herdam o preço padrão:{' '}
+                {!categoriaExisteNoBanco ? (
+                  <span className="text-amber-700 dark:text-amber-400">
+                    Será criada automaticamente ao aplicar.{' '}
+                  </span>
+                ) : null}
+                Preço padrão:{' '}
                 <strong className="font-mono font-medium text-zinc-700 tabular-nums dark:text-zinc-300">
                   {precoPadraoCategoria !== null
                     ? formatarReal(precoPadraoCategoria)
@@ -284,18 +381,26 @@ export function BulkCatalogSyncModal({
               </label>
               <button
                 type="button"
-                onClick={() => setTextoLista(TEXTO_BODYSPLASH_REVISADA)}
+                onClick={() =>
+                  setTextoLista(formatarListaContagemTexto(presetAtivo.itens))
+                }
                 disabled={aplicando}
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-[#E11D74] hover:underline cursor-pointer dark:text-[#F43F8E]"
               >
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                <span>Restaurar lista Body Splash (25 itens)</span>
+                <span>
+                  Restaurar {presetAtivo.rotulo} ({presetAtivo.itens.length}{' '}
+                  {presetAtivo.itens.length === 1 ? 'item' : 'itens'})
+                </span>
               </button>
             </div>
             <textarea
               id="lote-texto"
               value={textoLista}
-              onChange={(e) => setTextoLista(e.target.value)}
+              onChange={(e) => {
+                setTextoLista(e.target.value);
+                setMensagemSucessoPreset(null);
+              }}
               disabled={aplicando}
               rows={6}
               spellCheck={false}
@@ -363,7 +468,7 @@ export function BulkCatalogSyncModal({
             <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
               <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
-                O catálogo já está 100% sincronizado com esta lista e com os nomes em maiúsculo.
+                Esta categoria já está 100% sincronizada com a lista e com os nomes em maiúsculo.
               </span>
             </div>
           ) : (
@@ -494,7 +599,7 @@ export function BulkCatalogSyncModal({
               onClick={onFechar}
               className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50 cursor-pointer dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
             >
-              Cancelar
+              Fechar
             </button>
             <button
               type="button"
@@ -506,7 +611,7 @@ export function BulkCatalogSyncModal({
               <span>
                 {aplicando
                   ? 'Aplicando no banco...'
-                  : 'Aplicar alterações na nuvem'}
+                  : `Aplicar ${presetAtivo.rotulo} na nuvem`}
               </span>
             </button>
           </div>
