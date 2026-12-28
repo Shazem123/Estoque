@@ -26,8 +26,8 @@ export default defineConfig(({ mode }) => {
               ],
               manifest: {
                 id: '/',
-                name: 'Gerenciador de Estoque Wepink',
-                short_name: 'Wepink',
+                name: 'Estoque Promos da Ka',
+                short_name: 'Estoque Promos da Ka',
                 description:
                   'Painel de controle de estoque compartilhado na nuvem para produtos Wepink com categorias, equipe e preços em Real (R$).',
                 lang: 'pt-BR',

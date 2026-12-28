@@ -41,7 +41,7 @@ export function Header({
           }}
           className="font-display text-lg font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 dark:text-zinc-50"
         >
-          Wepink Estoque
+          Promos da Ka
         </a>
 
         {/* Zona 2: 4-5 links de navegação funcional em linha única */}
